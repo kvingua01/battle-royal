@@ -156,7 +156,7 @@ test("countdown, cooldown, reach, armor and cover", () => {
   assert.equal(q.hp, 20);
   q.inv[37] = item("Chestplate", 1, 4);
   g.act(p, { op: "attack" });
-  assert.equal(q.hp, 20 - 6.55 * (1 - defense(q)));
+  assert.equal(q.hp, 20 - 3.275 * (1 - defense(q)));
   let hp = q.hp;
   g.act(p, { op: "attack" });
   assert.equal(q.hp, hp);
@@ -371,4 +371,19 @@ test("quick transfer respects full containers, partial capacity and shared block
   quick(4);
   assert.equal(c[0].n, 4);
   assert.equal(blockCount(p.inv), 3);
+});
+
+test("PvP halves ranged damage and status ticks, scaling reflection once", () => {
+  const g = match(),
+    [p, q] = g.ps;
+  q.inv[36] = { ...item("Helmet", 1, 0), e: { Thorns: 1 } };
+  const expected = 2.5 * (1 - defense(q));
+  g.hit(p, q, item("Bow", 1, 0), 1, true);
+  assert.equal(q.hp, 20 - expected);
+  assert.equal(p.hp, 20 - expected * 0.07);
+  q.food = 10;
+  q.fx.Fire = q.fx.Poison = 2;
+  q.burner = q.poisoner = p.id;
+  ticks(g, 10);
+  assert(Math.abs(p.damage - expected - 0.45) < 1e-8);
 });

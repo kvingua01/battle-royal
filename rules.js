@@ -49,6 +49,7 @@ export const weapons = {
   Hand: [1, 0.55, 3, 2],
 };
 export const cfg = {
+  pvpDamage: 0.5,
   drop: 0.25,
   woodBlock: 0.5,
   stoneBlock: 0.5,

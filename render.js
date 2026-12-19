@@ -191,7 +191,7 @@ export function init(world) {
   }
   renderer.domElement.hidden = false;
   scene = new T.Scene();
-  cam = new T.PerspectiveCamera(76, 1, 0.03, 180);
+  cam = new T.PerspectiveCamera(76, innerWidth / innerHeight, 0.03, 180);
   scene.add(cam);
   scene.background = new T.Color(0x98d5ff);
   scene.fog = new T.Fog(0xbfe2ff, 38, 80);

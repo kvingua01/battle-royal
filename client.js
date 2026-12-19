@@ -761,9 +761,9 @@ ui.onmouseover = ui.onfocusin = (e) => {
     details(i) +
     (weapons[b]
       ? " · " +
-        s.d.toFixed(1) +
+        (s.d * cfg.pvpDamage).toFixed(2) +
         " dmg vs " +
-        stats(ref).d.toFixed(1) +
+        (stats(ref).d * cfg.pvpDamage).toFixed(2) +
         " held · " +
         s.c.toFixed(2) +
         "s · reach " +

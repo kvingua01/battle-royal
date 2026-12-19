@@ -40,6 +40,10 @@ export const defense = (p) =>
 const index = (j, n) => Number.isInteger(j) && j >= 0 && j < n;
 const fits = (i, j) => !i || j < 36 || j >= 40 || armor[j - 36] === base(i);
 function hurt(p, d, a, bypass = false) {
+  if (a && a !== p) d *= cfg.pvpDamage;
+  return applyDamage(p, d, a, bypass);
+}
+function applyDamage(p, d, a, bypass = false) {
   if (!live(p) || !(d > 0)) return 0;
   if (!bypass && p.fx.Stone) d *= 0.68;
   let dealt = Math.min(p.hp + p.bonus, d);
@@ -177,7 +181,8 @@ export class Match {
       }
     }
     heal(p, dealt * cfg.leech * e("Lifesteal"));
-    hurt(p, dealt * cfg.thorns * gear(q, "Thorns"), q);
+    // Reflection is based on damage already scaled for PvP.
+    applyDamage(p, dealt * cfg.thorns * gear(q, "Thorns"), q);
     let a = Math.atan2(q.x - p.x, q.z - p.z);
     q.vx += k * f * Math.sin(a);
     q.vz += k * f * Math.cos(a);
