@@ -1,0 +1,24 @@
+{
+  "name": "riftfall",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "build": "esbuild client.js --bundle --minify --outfile=dist/game.js --loader:.woff2=file --loader:.woff=file --external:/dusk.png",
+    "test": "node --test",
+    "dev": "npm run build && npm start"
+  },
+  "dependencies": {
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}
