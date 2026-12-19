@@ -105,9 +105,8 @@ function handle(c, m) {
     return;
   }
   if (r.game) {
-    r.game.act(c.p, m);
-    // A close followed by an immediate reopen must still deliver both states.
-    if (m.op === "open" || m.op === "close") syncInventory(c, r.game);
+    r.game.act(c.p, m, c.rtt || 0);
+    if (m.op === "open") syncInventory(c, r.game);
     if (m.op === "move" || m.op === "quick") {
       c.sig = null;
       syncInventory(c, r.game);
@@ -140,7 +139,12 @@ ws.on("connection", (c) => {
   c.alive = true;
   send(c, { id: c.id });
   update();
-  c.on("pong", () => (c.alive = true));
+  c.on("pong", () => {
+    c.alive = true;
+    if (c.sentAt) c.rtt = Math.min(0.15, (performance.now() - c.sentAt) / 1000);
+  });
+  c.sentAt = performance.now();
+  c.ping();
   c.on("error", () => c.terminate());
   c.on("close", () => leave(c));
   c.on("message", (raw) => {
@@ -156,14 +160,11 @@ ws.on("connection", (c) => {
 });
 function syncInventory(c, g) {
   if (!c.p) return;
-  let inv = c.p.inv,
-    chest = g.chest(c.p) || null,
-    chestId = c.p.chest ?? null,
-    rarity = chest ? g.w.chests.find((x) => x.id === chestId).r : null,
-    sig = JSON.stringify([inv, chestId, chest]);
+  const inv = c.p.inv,
+    sig = JSON.stringify(inv);
   if (c.sig !== sig) {
     c.sig = sig;
-    send(c, { inv, chest, chestId, rarity });
+    send(c, { inv });
   }
 }
 let ticks = 0;
@@ -175,6 +176,7 @@ setInterval(() => {
       if (!c.alive) c.terminate();
       else {
         c.alive = false;
+        c.sentAt = performance.now();
         c.ping();
       }
     }
@@ -195,7 +197,12 @@ setInterval(() => {
     for (let c of r.users)
       if (c.p) {
         syncInventory(c, g);
-        send(c, { state });
+        // Only transmit loot within drawing distance of a possible viewpoint.
+        const views = c.p.hp > 0 ? [c.p] : g.ps.filter((p) => p.hp > 0);
+        const drops = state.drops.filter((a) =>
+          views.some((p) => Math.hypot(p.x - a.x, p.z - a.z) < 45),
+        );
+        send(c, { state: { ...state, drops } });
       }
   }
 }, 50);

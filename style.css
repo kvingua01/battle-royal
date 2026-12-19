@@ -395,58 +395,6 @@ progress {
   line-height: 0;
   margin-bottom: 3px;
 }
-.storage {
-  padding: 18px 22px;
-  max-height: 96vh;
-}
-.storageTitle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-}
-.storage .grid:first-of-type {
-  margin-top: 6px;
-}
-.storage .grid:nth-child(2) {
-  grid-template-columns: repeat(6, 1fr);
-  margin-bottom: 16px;
-}
-.storage .slot {
-  height: clamp(46px, 8vh, 65px);
-  width: clamp(44px, 7vw, 72px);
-}
-.storage .slot.selected {
-  background: #423b57;
-}
-.storage #tip {
-  padding: 9px 12px;
-  background: #151227;
-  max-width: 100%;
-  width: 0;
-  min-width: 100%;
-  min-height: 60px;
-  border-left: 3px solid #e2b766;
-  margin: 12px 0;
-}
-.storageTitle button {
-  padding: 5px 15px 9px;
-}
-.rarity {
-  font-size: 23px;
-}
-.r0 {
-  color: #cdd0db;
-}
-.r1 {
-  color: #65df9a;
-}
-.r2 {
-  color: #68baff;
-}
-.r3 {
-  color: #da94ff;
-}
 #carried {
   position: fixed;
   z-index: 3;
@@ -462,4 +410,29 @@ progress {
 #carried.controller {
   top: 1vh;
   right: 2vw;
+}
+
+.bag .slot:focus {
+  outline: 3px solid #fff7a9;
+  outline-offset: -2px;
+  background: #664a35;
+  z-index: 1;
+}
+.bag .slot.selected {
+  box-shadow: inset 0 0 0 3px #52e8f8;
+}
+.padHelp {
+  font-size: 16px;
+  color: #ffdc88;
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
+.hitMarker {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: #ffdb64;
+  font: bold 42px monospace;
+  text-shadow: 0 0 5px #64253d;
 }

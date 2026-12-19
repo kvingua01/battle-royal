@@ -10,9 +10,9 @@ with sync_playwright() as playwright:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
-        window.pressed = -1
+        window.axes=[0,0,0,0];window.pressed = -1
         navigator.getGamepads = () => [{
-            axes: [0, 0, 0, 0],
+            axes: window.axes,
             buttons: Array.from({length: 16}, (_, i) => ({pressed: window.pressed === i}))
         }]
     """)
@@ -40,7 +40,7 @@ with sync_playwright() as playwright:
             send(raw) {
                 const msg = JSON.parse(raw)
                 if (this === window.player && msg.op === 'input' && window.approach) {
-                    Object.assign(msg, {yaw:-.09, pitch:-.29, sneak:true,
+                    Object.assign(msg, {yaw:-.029, pitch:-.29, sneak:true,
                         z:window.matchState.ps[0].z > 4.3 ? 1 : 0})
                 }
                 super.send(JSON.stringify(msg))
@@ -77,7 +77,6 @@ with sync_playwright() as playwright:
     page.wait_for_selector("#cross")
     press(3)
     page.wait_for_selector("#recipe")
-    press(13)
     press(15)
     assert page.evaluate("document.activeElement.dataset.a") == "slot37"
     press(1)
@@ -87,56 +86,48 @@ with sync_playwright() as playwright:
     press(1)
     page.evaluate("window.approach=true")
     page.wait_for_function("matchState.ps[0].z <= 4.3")
-    page.keyboard.press("f")
-    page.wait_for_selector(".storage")
-    assert page.locator(".rarity").inner_text() == "Legendary Chest"
-    assert page.locator(".storage .slot").count() == 42
-    assert page.evaluate("!document.pointerLockElement && bag.inv.every(i=>!i)")
-    initial = page.evaluate("bag.chest")
-    page.keyboard.press("f")
-    page.wait_for_function("!bag.chest")
-    page.keyboard.press("f")
-    page.wait_for_selector(".storage")
-    assert page.evaluate("bag.chest") == initial
-    chest_slot = page.locator('[data-a="slot40"]')
-    chest_slot.hover()
-    page.wait_for_function("document.querySelector('#tip').innerText.includes('×')")
-    chest_slot.click()
-    page.wait_for_selector("#carried")
-    page.click('[data-a="slot9"]')
-    page.wait_for_function("bag.inv[9] && !bag.chest[0]")
-    assert page.evaluate("bag.inv[9]") == initial[0]
-    page.locator('[data-a="slot9"]').click(modifiers=["Shift"])
-    page.wait_for_function("!bag.inv[9] && bag.chest[0]")
-    for shortcut in ("e", "Escape", "release-only"):
-        chest_slot.focus()
-        if shortcut == "release-only":
-            chest_slot.dispatch_event("keyup", {"key": "Escape"})
-        else:
-            page.keyboard.press(shortcut)
-        page.wait_for_function("!bag.chest && !document.querySelector('#ui section')")
-        page.wait_for_selector("#cross")
-        if shortcut == "Escape":
-            # A delayed browser unlock must not turn the same Esc into Pause.
-            page.evaluate("document.exitPointerLock()")
-            page.wait_for_function("!document.pointerLockElement")
-            page.evaluate("document.dispatchEvent(new Event('pointerlockchange'))")
-            assert page.locator("#ui section").count() == 0
-            page.wait_for_selector("#cross")
-            page.keyboard.press("Escape")
-            page.wait_for_selector('[data-a="defaults"]')
-            page.click('[data-a="back"]')
-        if shortcut != "release-only":
-            page.keyboard.press("f")
-            page.wait_for_selector(".storage")
     press(2)
-    page.wait_for_selector(".storage")
-    assert page.evaluate("bag.chest") == initial
-    assert page.evaluate("document.activeElement.dataset.a") == "slot40"
-    press(4)
-    page.wait_for_function("bag.inv[0] && !bag.chest[0]")
+    page.wait_for_function("matchState.drops.length>=3 && matchState.drops.every(d=>d.y<14.5)")
+    assert page.locator(".bag").count() == 0
+    assert page.evaluate("bag.inv.every(i=>!i)")
+    page.evaluate("window.approach=false")
+    page.mouse.click(450,310)
+    page.wait_for_function("document.pointerLockElement && !matchState.ps[0].sneak")
+    # Aim the camera at the frontmost stack. Only the controller collects it.
+    page.evaluate("""() => {
+        const p=matchState.ps[0], t=matchState.drops.reduce((a,b)=>a.z>b.z?a:b)
+        const yaw=Math.atan2(p.x-t.x,p.z-t.z)
+        const pitch=Math.atan2(t.y-p.y-1.6,Math.hypot(t.x-p.x,t.z-p.z))
+        dispatchEvent(new MouseEvent("mousemove",{movementX:Math.round(-yaw/.002),movementY:Math.round(-pitch/.002)}))
+    }""")
+    page.wait_for_function("document.body.innerText.includes('Take ')")
     press(2)
-    page.wait_for_function("!bag.chest")
+    page.wait_for_function("bag.inv[0]")
+    press(3)
+    page.wait_for_selector("#recipe")
+    assert page.evaluate("document.activeElement.dataset.a")=="slot36"
+    before = page.evaluate("matchState.ps[0].x")
+    page.evaluate("axes[0]=1")
+    page.wait_for_function("document.activeElement.dataset.a==='slot37'")
+    page.evaluate("axes[0]=0")
+    assert page.evaluate("matchState.ps[0].x")==before
+    press(14)
+    press(12)
+    press(12)
+    press(12)
+    assert page.evaluate("document.activeElement.dataset.a")=="slot0"
+    press(0)
+    press(15)
+    press(0)
+    page.wait_for_function("bag.inv[1] && !bag.inv[0]")
+    press(11)
+    page.wait_for_function("!bag.inv[1]")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#cross")
+    page.evaluate("document.exitPointerLock()")
+    page.wait_for_function("!document.pointerLockElement")
+    page.evaluate("document.dispatchEvent(new Event('pointerlockchange'))")
+    assert page.locator("#ui section").count()==0
     page.evaluate("peer.close()")
     page.wait_for_selector("[data-a=again]")
     assert "Scout wins!" in page.locator("body").inner_text()

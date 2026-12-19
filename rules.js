@@ -51,7 +51,10 @@ export const weapons = {
 export const cfg = {
   pvpDamage: 0.5,
   drop: 0.25,
-  woodBlock: 0.5,
+  radius: 160,
+  spawnRadius: 7 * 3,
+  aimSlowdown: 0.05,
+  rewindSeconds: 0.15,
   stoneBlock: 0.5,
   depth: 6,
   height: 8,
@@ -314,11 +317,10 @@ export function loot(r, b, rand = Math.random) {
 }
 export function mineDrop(id, rand = Math.random) {
   if (rand() >= cfg.drop) return;
-  if ([1, 2, 7].includes(id)) return item(blocks[0]);
-  if (id === 4) return item(rand() < cfg.woodBlock ? blocks[1] : materials[0]);
+  if (id === 4) return item(materials[0]);
   if (id === 3) return item(rand() < cfg.stoneBlock ? blocks[2] : materials[1]);
 }
 export function border(n, time) {
   let f = Math.max(0, Math.min(1, time / ((n + 3) * 60)));
-  return { radius: (10 + 15 * n) * (1 - f), interval: 3 - 2 * f };
+  return { radius: cfg.radius * (1 - f), interval: 3 - 2 * f };
 }

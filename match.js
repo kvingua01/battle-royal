@@ -17,7 +17,19 @@ import {
   mineDrop,
   border,
 } from "./rules.js";
-import { move, world, eye, aim, ray, key, dist, solid, pass } from "./world.js";
+import {
+  visible,
+  lootTarget,
+  move,
+  world,
+  eye,
+  aim,
+  ray,
+  key,
+  dist,
+  solid,
+  pass,
+} from "./world.js";
 const held = (p) => p.inv[p.slot],
   gear = (p, k) =>
     Math.min(
@@ -71,21 +83,17 @@ export class Match {
     this.emit = emit;
     this.time = -10;
     this.w = world(users.length, seed);
-    this.chests = new Map(
-      this.w.chests.map((c) => {
-        const slots = loot(c.r, c.b);
-        while (slots.length < 6) slots.push(null);
-        return [c.id, slots];
-      }),
-    );
+    this.chests = new Map(this.w.chests.map((c) => [c.id, loot(c.r, c.b)]));
+    this.history = [];
+    this.nextDrop = 1;
     this.ps = users.map(({ id, name }, i) => {
       let a = (i * 2 * Math.PI) / users.length;
       return {
         id,
         name,
-        x: 7 * Math.sin(a),
+        x: cfg.spawnRadius * Math.sin(a),
         y: 14,
-        z: 7 * Math.cos(a),
+        z: cfg.spawnRadius * Math.cos(a),
         yaw: a,
         pitch: 0,
         vx: 0,
@@ -123,21 +131,120 @@ export class Match {
     this.changes.set(key(x, y, z), a);
     this.emit({ edit: a });
   }
-  drop(p, i, delay = 0.5) {
-    this.drops.push({ x: p.x, y: p.y + 0.25, z: p.z, i, delay });
+  drop(p, i, delay = 0, rarity = -1) {
+    let { x, y, z } = p;
+    y += 0.27;
+    while (y < 62 && !pass(this.w.get(x, y, z))) y += 0.25;
+    this.drops.push({ id: this.nextDrop++, x, y, z, i, delay, rarity, vy: 0 });
+  }
+  interact(p, h, id) {
+    if (id != null) {
+      const target = lootTarget(this.w, p, this.drops);
+      if (
+        !target ||
+        target.id !== id ||
+        target.delay > 0 ||
+        !add(p.inv, target.i)
+      )
+        return;
+      this.drops.splice(this.drops.indexOf(target), 1);
+      this.emit({ sound: "pickup", at: p.id });
+      return;
+    }
+    if (!(h.id >= 20)) return;
+    const k = key(h.x, h.y, h.z),
+      contents = this.chests.get(k);
+    if (!contents || !h.prev) return;
+    this.chests.delete(k);
+    // A roof directly on the lid requires ejecting from the accessible face.
+    const center = pass(this.w.get(h.x, h.y + 1, h.z))
+      ? { x: h.x + 0.5, y: h.y + 1.25, z: h.z + 0.5 }
+      : { x: h.prev[0] + 0.5, y: h.prev[1] + 0.2, z: h.prev[2] + 0.5 };
+    const positions = [];
+    for (let j = 0; j < contents.length; j++) {
+      // Prefer a clear ring. In tight caves keep the remaining loot on the lid.
+      let spot;
+      for (const radius of [1.18, 0.88, 0.32]) {
+        for (let t = 0; t < 24; t++) {
+          const angle = 2 * Math.PI * (j / contents.length + t / 24);
+          const a = {
+            x: center.x + Math.cos(angle) * radius,
+            y: center.y,
+            z: center.z + Math.sin(angle) * radius,
+          };
+          if (
+            Math.hypot(a.x, a.z) > this.w.R - 0.4 ||
+            positions.some((b) => dist(a, b) < radius * 0.52)
+          )
+            continue;
+          if (
+            !visible(this.w, center, a) ||
+            !pass(this.w.get(a.x, a.y + 0.28, a.z))
+          )
+            continue;
+          spot = a;
+          break;
+        }
+        if (spot) break;
+      }
+      if (!spot) spot = { ...center };
+      positions.push(spot);
+      this.drop(spot, contents[j], 0, h.id - 20);
+    }
+    this.emit({ opened: [h.x, h.y, h.z, h.id], sound: "open", at: p.id });
+  }
+  settle(a, dt) {
+    a.delay = Math.max(0, a.delay - dt);
+    if (!pass(this.w.get(a.x, a.y, a.z))) {
+      a.y = Math.floor(a.y) + 1.27;
+      a.vy = 0;
+    }
+    a.vy = Math.max(-15, a.vy - cfg.gravity * dt);
+    const floor = Math.floor(a.y - 0.26);
+    let y = a.y + a.vy * dt;
+    // Never step over a solid voxel, including freshly placed blocks.
+    for (let j = floor; j >= Math.floor(y - 0.26); j--) {
+      if (!pass(this.w.get(a.x, j, a.z))) {
+        y = j + 1.27;
+        a.vy = 0;
+        break;
+      }
+    }
+    a.y = y;
   }
   others(p) {
     return this.ps.filter((q) => q !== p && live(q));
   }
-  look(p, r = 5, combat = false) {
-    return ray(this.w, eye(p), aim(p), r, combat ? this.others(p) : []);
-  }
-  chest(p) {
-    if (p.chest == null) return;
-    let h = this.look(p);
-    if (live(p) && h.id >= 20 && key(h.x, h.y, h.z) === p.chest)
-      return this.chests.get(p.chest);
-    p.chest = null;
+  look(p, r = 5, combat = false, latency = 0) {
+    const o = eye(p),
+      v = aim(p),
+      targets = combat ? this.others(p) : [];
+    const direct = ray(this.w, o, v, r, targets);
+    if (!combat || direct.q || !this.history.length) return direct;
+    // Match the remote avatar's interpolation delay plus measured network time.
+    const age = Math.min(cfg.rewindSeconds, 0.05 + Math.max(0, latency));
+    const frame = this.history.find((f) => f.time >= this.time - age - 1e-6);
+    if (!frame) return direct;
+    const old = frame.players.filter((a) => targets.some((q) => q.id === a.id));
+    const hit = ray(this.w, o, v, r, old);
+    if (!hit.q) return direct;
+    const current = targets.find((q) => q.id === hit.q.id);
+    // Require a legal current hit distance and an unobstructed path too.
+    const point = {
+      x: current.x,
+      y: current.y + (o.y + v.y * hit.d - hit.q.y),
+      z: current.z,
+    };
+    const length = dist(o, point);
+    if (!length) return direct;
+    const toward = {
+      x: (point.x - o.x) / length,
+      y: (point.y - o.y) / length,
+      z: (point.z - o.z) / length,
+    };
+    return ray(this.w, o, toward, r, [current]).q && visible(this.w, o, point)
+      ? { q: current, d: hit.d }
+      : direct;
   }
   hit(p, q, i, f, ranged = false) {
     let { d, k } = stats(i),
@@ -187,48 +294,22 @@ export class Match {
     q.vx += k * f * Math.sin(a);
     q.vz += k * f * Math.cos(a);
     q.vy = Math.max(q.vy, 3 * f);
-    this.emit({ sound: "hit", at: q.id });
+    this.emit({ sound: "hit", at: q.id, attacker: p.id, swing: p.swing });
   }
   inventory(p, m) {
     let { j, k } = m,
-      a = p.inv,
-      c = this.chest(p);
+      a = p.inv;
     if (m.op === "craft" && index(j, recipes.length)) return craft(a, j);
-    if (!index(j, 46)) return;
-    let src = j < 40 ? a : c,
-      s = j < 40 ? j : j - 40,
-      i = src?.[s];
+    if (!index(j, 40)) return;
+    const i = a[j];
     if (!i) return;
     if (m.op === "drop") {
-      if (j < 40) {
-        this.drop(p, { ...i, n: 1 }, 1);
-        take(a, j);
-      }
+      this.drop(p, { ...i, n: 1 }, 1);
+      take(a, j);
       return;
     }
     if (m.expected != null && m.expected !== JSON.stringify(i)) return;
     if (m.op === "quick") {
-      if (c) {
-        // Fill partial stacks before empty slots. Leave any overflow at source.
-        const dst = j >= 40 ? a : c,
-          end = j >= 40 ? 36 : 6;
-        let remaining = i.n;
-        if (dst === a && blocks.includes(i.name))
-          remaining = Math.min(remaining, cfg.cap - blockCount(a));
-        for (const merge of [true, false]) {
-          for (let slot = 0; slot < end && remaining > 0; slot++) {
-            const y = dst[slot];
-            if (merge ? y?.name !== i.name : !!y) continue;
-            const n = Math.min(remaining, max(i) - (y?.n || 0));
-            if (n <= 0) continue;
-            if (y) y.n += n;
-            else dst[slot] = { ...i, n };
-            remaining -= n;
-            take(src, s, n);
-          }
-        }
-        return;
-      }
       let t = armor.indexOf(base(i));
       if (t >= 0 && j < 36 && !a[36 + t]) k = 36 + t;
       else {
@@ -236,14 +317,10 @@ export class Match {
         return;
       }
     }
-    if (!index(k, 46) || k === j) return;
-    let dst = k < 40 ? a : c,
-      d = k < 40 ? k : k - 40;
-    if (!dst) return;
-    let y = dst[d];
+    if (!index(k, 40) || k === j) return;
+    let y = a[k];
     if (m.target != null && JSON.stringify(y ?? null) !== m.target) return;
-    if (j < 36 && k < 40 && (i.kit || i.book) && y?.t != null)
-      return apply(a, j, k);
+    if (j < 36 && (i.kit || i.book) && y?.t != null) return apply(a, j, k);
     if (!fits(i, k) || !fits(y, j)) return;
     let n = m.amount ?? (m.split ? Math.ceil(i.n / 2) : i.n);
     if (!Number.isInteger(n) || n < 1 || n > i.n) return;
@@ -251,36 +328,20 @@ export class Match {
     if (y?.name === i.name && max(i) > 1) {
       n = Math.min(n, max(i) - y.n);
       if (!n) return;
-      if (
-        j >= 40 &&
-        k < 40 &&
-        blocks.includes(i.name) &&
-        blockCount(a) + n > cfg.cap
-      )
-        return;
       y.n += n;
-      take(src, s, n);
+      take(a, j, n);
       return;
     }
     if (y && n < i.n) return;
-    src[s] = n < i.n ? { ...i, n: i.n - n } : y || null;
-    dst[d] = { ...i, n };
+    a[j] = n < i.n ? { ...i, n: i.n - n } : y || null;
+    a[k] = { ...i, n };
     if (blockCount(a) > cfg.cap) {
-      src[s] = i;
-      dst[d] = y || null;
+      a[j] = i;
+      a[k] = y || null;
     }
   }
-  act(p, m) {
+  act(p, m, latency = 0) {
     if (!p || !live(p) || this.result) return;
-    if (p.chest != null) {
-      if (m.op === "open" || m.op === "close") {
-        p.chest = null;
-        return;
-      }
-      if (!this.chest(p) || !["quick", "move", "drop", "craft"].includes(m.op))
-        return;
-    } else if (m.chestId != null) return;
-    if (m.chestId != null && m.chestId !== p.chest) return;
     if (m.op === "input") {
       let { x, z, yaw, pitch, jump, sprint, sneak } = m;
       if (
@@ -298,7 +359,6 @@ export class Match {
     }
     if (this.time < 0) return;
     if (m.op === "close") {
-      p.chest = null;
       p.mine = p.charge = null;
       return;
     }
@@ -320,16 +380,13 @@ export class Match {
       p.mine = p.charge = null;
       return this.inventory(p, m);
     }
-    if (m.op === "open" && h.id >= 20) {
+    if (m.op === "open") {
       p.mine = p.charge = null;
-      p.input = { sneak: p.sneak };
-      p.chest = key(h.x, h.y, h.z);
-      this.emit({ sound: "open", at: p.id });
-      return;
+      return this.interact(p, h, m.id);
     }
     if (m.op === "attack") {
       if (p.charge != null || p.period - p.cool < 0.13) return;
-      let q = this.look(p, s.r, true).q;
+      let q = this.look(p, s.r, true, latency).q;
       let f = (1 - p.cool / p.period) ** 2;
       p.cool = p.period = s.c;
       p.swing = this.time;
@@ -374,6 +431,7 @@ export class Match {
         i = { ...i };
         take(p.inv, p.slot);
       }
+      p.swing = this.time;
       this.launch(p, i, s.v * (0.4 + 0.6 * f), f);
       p.cool = p.period = b === "Crossbow" ? 0.6 : 0.25;
       return;
@@ -449,10 +507,10 @@ export class Match {
       left: i.name === "Ocean Pearl" ? cfg.pearl : 65,
     });
   }
-  projectile(a, dt) {
+  projectile(a, dt, previous = []) {
     let { p, i, v, dir } = a,
       len = Math.min(a.left, v * dt),
-      { q, id, d } = ray(this.w, a, dir, len, this.others(p));
+      { q, id, d } = ray(this.w, a, dir, len, this.others(p), previous);
     for (let k of ["x", "y", "z"])
       a[k] += dir[k] * (d == null ? len : Math.max(0, d - 0.06));
     a.left -= len;
@@ -464,6 +522,7 @@ export class Match {
       this.clouds.push({ x: a.x, y: a.y, z: a.z, left: cfg.cloud });
     else if (i.name === "Frost Bomb")
       for (let t of near) {
+        if (!visible(this.w, a, eye(t))) continue;
         t.fx.Slow = cfg.freeze;
         t.slow = cfg.slow;
       }
@@ -472,6 +531,7 @@ export class Match {
         q.fx.Poison = 6;
         q.poisoner = p.id;
         hurt(q, 2, p);
+        this.emit({ sound: "hit", at: q.id, attacker: p.id });
       }
     } else if (i.name === "Ocean Pearl") {
       for (let j = 0; j < 12; j++) {
@@ -501,7 +561,7 @@ export class Match {
       if (q) this.hit(p, q, i, a.f, true);
       if (base(i) === "Trident") this.drop(a, i);
       for (let t of near)
-        if (t !== q)
+        if (t !== q && visible(this.w, a, eye(t)))
           hurt(
             t,
             cfg.blast * level(i, "Explosive") * a.f * (1 - defense(t)),
@@ -597,7 +657,18 @@ export class Match {
     if (this.result) return;
     this.time = Math.round((this.time + dt) * 1e6) / 1e6;
     if (this.time >= 0) {
-      this.shots = this.shots.filter((a) => this.projectile(a, dt));
+      this.history.push({
+        time: this.time - dt,
+        players: this.ps
+          .filter(live)
+          .map(({ x, y, z, yaw, sneak, id }) => ({ x, y, z, yaw, sneak, id })),
+      });
+      while (
+        this.history.length &&
+        this.history[0].time < this.time - cfg.rewindSeconds - 1e-6
+      )
+        this.history.shift();
+
       this.clouds = this.clouds.filter((a) => (a.left -= dt) > 0);
       this.ice = this.ice.filter((a) => {
         if (this.time < a.end) return true;
@@ -605,20 +676,13 @@ export class Match {
       });
       for (let p of this.ps) {
         if (live(p)) this.step(p, dt);
-        if (p.chest != null) this.chest(p);
       }
-      this.drops = this.drops.filter((a) => {
-        a.delay -= dt;
-        if (pass(this.w.get(a.x, a.y - 0.2, a.z)) && a.y > 0) a.y -= dt * 4;
-        return (
-          a.delay > 0 ||
-          !this.ps.some((p) => live(p) && dist(p, a) < 1.45 && add(p.inv, a.i))
-        );
-      });
+      const previous = this.history.at(-1)?.players;
+      this.shots = this.shots.filter((a) => this.projectile(a, dt, previous));
+      for (const a of this.drops) this.settle(a, dt);
     }
     for (let p of this.ps)
       if (!live(p) && !p.dead) {
-        p.chest = null;
         p.dead = true;
         this.feed.unshift((p.killer || "Arena") + " × " + p.name);
         this.feed.length = Math.min(this.feed.length, 5);
@@ -649,7 +713,14 @@ export class Match {
         def: defense({ ...p, inv }),
       })),
       shots: this.shots.map(({ x, y, z }) => ({ x, y, z })),
-      drops: this.drops.map(({ x, y, z, i }) => ({ x, y, z, i })),
+      drops: this.drops.map(({ id, x, y, z, i, rarity }) => ({
+        id,
+        x,
+        y,
+        z,
+        i,
+        rarity,
+      })),
     };
   }
 }

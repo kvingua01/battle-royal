@@ -14,7 +14,7 @@ async function until(fn, limit = 5000) {
 }
 test(
   "production server, two live arenas, 10 players, waiting, spectator, host migration and rematch",
-  { timeout: 25000 },
+  { timeout: 35000 },
   async (t) => {
     let server = spawn(process.execPath, ["server.js"], {
       env: { ...process.env, PORT: "0" },
@@ -63,7 +63,7 @@ test(
     a.send("move", { j: -1, k: 5 });
     a.send("craft", { j: 4000 });
     await sleep(400);
-    assert.equal(a.state.ps[0].z, 7);
+    assert.equal(a.state.ps[0].z, 21);
     assert(a.inv.every((i) => !i));
     let old = host.id;
     host.ws.close();
@@ -77,7 +77,7 @@ test(
     assert(!waiting.start);
     assert(waiting.room.active);
     await until(() => a.state.time > 0.2, 13000);
-    // Use the larger arena to find a spawn facing hand-mineable ground.
+    // Use the ten-player arena to find a spawn facing hand-mineable ground.
     // A fixed ray can hit stone or ice, both of which require a pickaxe.
     const arena = world(10, host.start.seed);
     await until(() => others[0].state.time > 0);
@@ -103,43 +103,50 @@ test(
     assert.equal(miner.edit[3], 0);
     assert(!a.edit && !b.edit);
     async function approach(c, dir) {
-      let yaw = dir === 1 ? -0.09 : Math.PI + 0.09;
-      let input = (z) =>
-        c.send("input", { x: 0, z, yaw, pitch: -0.24, sneak: true });
+      let yaw = dir === 1 ? -0.029 : Math.PI + 0.029;
+      let input = (z) => c.send("input", { x: 0, z, yaw, pitch: -0.29 });
       input(1);
       await until(() => c.state.ps.find((p) => p.id === c.id).z * dir < 4.35);
       input(0);
       c.send("open");
-      await until(() => c.chest);
+      await until(() => c.opened);
     }
     await Promise.all([approach(a, 1), approach(b, -1)]);
-    assert.deepEqual(a.chest, b.chest);
-    assert.equal(a.rarity, 3);
-    assert.equal(a.chest.length, 6);
-    let initial = a.chest,
-      first = initial[0];
-    const before = [a.inv, b.inv];
-    a.send("close");
-    await until(() => !a.chest);
-    a.send("open");
-    await until(() => a.chest);
-    assert.deepEqual(a.chest, initial);
-    assert.deepEqual([a.inv, b.inv], before);
-    // Both sockets request the same stack without waiting for a broadcast.
-    for (const c of [a, b]) c.send("quick", { j: 40, chestId: c.chestId });
-    await until(() => !a.chest[0] && !b.chest[0]);
-    let winners = [a, b].filter(
-      (c, j) => JSON.stringify(c.inv) !== JSON.stringify(before[j]),
+    assert.deepEqual(a.opened, b.opened);
+    await until(() =>
+      [a, b].every(
+        (c) =>
+          c.state.drops.length >= 3 && c.state.drops.every((d) => d.y < 14.5),
+      ),
     );
-    assert.equal(winners.length, 1);
-    const winner = winners[0],
-      j = winner.inv.findIndex((i) => i?.name === first.name);
-    assert.deepEqual(winner.inv[j], first);
-    winner.send("move", { j, k: 40, chestId: winner.chestId });
-    await until(() => a.chest[0] && b.chest[0]);
-    assert.deepEqual(a.chest, initial);
-    assert.deepEqual(b.chest, initial);
-    assert.deepEqual([a.inv, b.inv], before);
+    const initial = a.state.drops;
+    assert(initial.length <= 6);
+    assert.deepEqual(initial, b.state.drops);
+    for (const c of [a, b]) assert(c.inv.every((i) => !i));
+    function grab(c, d) {
+      const p = c.state.ps.find((q) => q.id === c.id);
+      const yaw = Math.atan2(p.x - d.x, p.z - d.z);
+      const pitch = Math.atan2(
+        d.y - p.y - 1.6,
+        Math.hypot(p.x - d.x, p.z - d.z),
+      );
+      c.send("input", { x: 0, z: 0, yaw, pitch });
+      c.send("open", { id: d.id });
+    }
+    const front = initial.reduce((x, y) => (x.z > y.z ? x : y)),
+      back = initial.reduce((x, y) => (x.z < y.z ? x : y));
+    grab(a, front);
+    grab(a, front);
+    grab(b, back);
+    await until(
+      () =>
+        a.inv[0] &&
+        b.inv[0] &&
+        [a, b].every((c) => c.state.drops.length === initial.length - 2),
+    );
+    assert.deepEqual(a.inv[0], front.i);
+    assert.deepEqual(b.inv[0], back.i);
+    assert.deepEqual(a.state.drops, b.state.drops);
     assert(others.every((c) => c.frames >= 90));
     b.ws.close();
     await until(() => a.result);

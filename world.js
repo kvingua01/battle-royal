@@ -32,7 +32,7 @@ export const floor = Math.floor,
 export function world(n, seed) {
   let s = seed,
     rand = () => ((s = Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
-  let R = 10 + 15 * n,
+  let R = cfg.radius,
     grid = new Uint8Array(384 * 384 * 64),
     h = new Uint8Array(384 * 384),
     order = [0, 1, 2, 3, 4, 5];
@@ -237,6 +237,29 @@ export function world(n, seed) {
       sites[b].push([x + 1, l + 1, z]);
     }
   }
+  // Dry, level approaches from each spawn into the existing central clearing.
+  const reserved = new Set();
+  for (let j = 0; j < n; j++) {
+    const angle = (2 * Math.PI * j) / n;
+    for (let d = 9; d <= cfg.spawnRadius + 2; d += 0.5) {
+      const sx = Math.sin(angle) * d,
+        sz = Math.cos(angle) * d;
+      for (let x = floor(sx) - 2; x <= floor(sx) + 2; x++)
+        for (let z = floor(sz) - 2; z <= floor(sz) + 2; z++) {
+          if (Math.hypot(x + 0.5 - sx, z + 0.5 - sz) > 2.4) continue;
+          const col = key(x, 0, z);
+          if (reserved.has(col)) continue;
+          reserved.add(col);
+          h[col / 64] = 13;
+          const top = [6, 7, 6, 1, 9, 3][biome(x + 0.5, z + 0.5)];
+          grid.fill(0, col, col + 64);
+          grid.fill(11, col, col + 7);
+          grid.fill(3, col + 7, col + 11);
+          grid.fill(top === 1 || top === 7 ? 2 : top, col + 11, col + 13);
+          set(x, 13, z, top);
+        }
+    }
+  }
   function chest(x, y, z, r, b) {
     set(x, y, z, 20 + r);
     chests.push({ x, y, z, r, b, id: key(x, y, z) });
@@ -247,13 +270,14 @@ export function world(n, seed) {
   for (let x of [-3, 3])
     for (let z of [-3, 3])
       for (let y = 14; y <= 17; y++) set(x, y, z, y === 17 ? 15 : 16);
-  let rarities = [10, 5, 3, 1].flatMap((k, i) => Array(k * n).fill(i));
-  for (let i = 0; i < 19 * n; i++) {
+  let rarities = [10, 5, 3, 1].flatMap((k, i) => Array(k * 10).fill(i));
+  for (let i = 0; rarities.length; i++) {
     let b = i % 6,
       r = rarities.splice(floor(rand() * rarities.length), 1)[0],
       p = sites[b].shift() || caves[b].shift();
     if (
       p &&
+      !reserved.has(key(p[0], 0, p[2])) &&
       biome(p[0] + 0.5, p[2] + 0.5) === b &&
       get(...p) < 20 &&
       pass(get(...p)) &&
@@ -266,6 +290,7 @@ export function world(n, seed) {
       let [x, z] = spots[b][floor(rand() * spots[b].length)],
         y = height(x, z) + 1;
       if (
+        !reserved.has(key(x, 0, z)) &&
         pass(get(x, y, z)) &&
         !pass(get(x, y - 1, z)) &&
         pass(get(x, y + 1, z))
@@ -338,24 +363,129 @@ export const eye = (p) => ({ x: p.x, y: p.y + (p.sneak ? 1.36 : 1.6), z: p.z }),
     y: Math.sin(p.pitch),
     z: -Math.cos(p.yaw) * Math.cos(p.pitch),
   });
-export function ray(w, o, v, range, targets = []) {
-  let prev;
-  for (let d = 0; d <= range; d += 0.04) {
-    let x = o.x + v.x * d,
-      y = o.y + v.y * d,
-      z = o.z + v.z * d,
-      id = w.get(x, y, z);
-    if (!pass(id) || id === 14)
-      return { x: floor(x), y: floor(y), z: floor(z), id, prev, d };
-    for (let q of targets)
-      if (
-        Math.abs(q.x - x) < 0.32 &&
-        Math.abs(q.z - z) < 0.32 &&
-        y >= q.y &&
-        y <= q.y + 1.78
-      )
-        return { q, d };
-    prev = [floor(x), floor(y), floor(z)];
+// Shared model dimensions: local center, width, height, depth.
+export const bodyParts = [
+  [0, 1.54, 0.52, 0.5, 0.5],
+  [0, 1, 0.58, 0.62, 0.34],
+  [0, 0.47, 0.49, 0.46, 0.32],
+  [0, 0.13, 0.5, 0.26, 0.36],
+  [-0.37, 1, 0.15, 0.57, 0.22],
+  [0.37, 1, 0.15, 0.57, 0.22],
+];
+function playerDistance(o, v, q, limit) {
+  const c = Math.cos(q.yaw),
+    s = Math.sin(q.yaw),
+    scale = q.sneak ? 0.82 : 1;
+  const x = o.x - q.x,
+    z = o.z - q.z;
+  const origin = [x * c - z * s, (o.y - q.y) / scale, x * s + z * c];
+  const dir = [v.x * c - v.z * s, v.y / scale, v.x * s + v.z * c];
+  let nearest = Infinity;
+  parts: for (const [dx, y, w, h, d] of bodyParts) {
+    let lo = 0,
+      hi = limit;
+    const center = [dx, y, 0],
+      size = [w, h, d];
+    for (let i = 0; i < 3; i++) {
+      const gap = center[i] - origin[i],
+        r = size[i] / 2;
+      if (Math.abs(dir[i]) < 1e-9) {
+        if (Math.abs(gap) > r) continue parts;
+        continue;
+      }
+      const a = (gap - r) / dir[i],
+        b = (gap + r) / dir[i];
+      lo = Math.max(lo, Math.min(a, b));
+      hi = Math.min(hi, Math.max(a, b));
+      if (lo > hi) continue parts;
+    }
+    nearest = Math.min(nearest, lo);
   }
-  return {};
+  return nearest;
+}
+// Traverse exact voxel boundaries. The ray parameter also supports a projectile
+// segment whose direction includes a vertical velocity from gravity.
+export function ray(w, o, v, range, targets = [], previous = []) {
+  const pos = [o.x, o.y, o.z],
+    dir = [v.x, v.y, v.z],
+    cell = pos.map(floor),
+    step = dir.map(Math.sign);
+  const stride = dir.map((d) => (d ? Math.abs(1 / d) : Infinity));
+  const next = dir.map((d, k) =>
+    d ? (cell[k] + (d > 0 ? 1 : 0) - pos[k]) / d : Infinity,
+  );
+  let hit = {},
+    prev,
+    d = 0;
+  while (d <= range) {
+    const [x, y, z] = cell,
+      id = w.get(x, y, z);
+    if (!pass(id) || id === 14) {
+      hit = { x, y, z, id, prev, d };
+      break;
+    }
+    const axis =
+      next[0] < next[1]
+        ? next[0] < next[2]
+          ? 0
+          : 2
+        : next[1] < next[2]
+          ? 1
+          : 2;
+    d = next[axis];
+    if (d > range) break;
+    prev = cell.slice();
+    for (let i = 0; i < 3; i++)
+      if (next[i] <= d + 1e-10) {
+        cell[i] += step[i];
+        next[i] += stride[i];
+      }
+  }
+  for (const q of targets) {
+    // Sweep against a moving target in its frame of reference. A teleport
+    // must not create a hitbox stretching between the two endpoints.
+    const start = previous.find((a) => a.id === q.id);
+    const moving = start && range > 0 && dist(start, q) < 2.5;
+    const relative = moving
+      ? {
+          x: v.x - (q.x - start.x) / range,
+          y: v.y - (q.y - start.y) / range,
+          z: v.z - (q.z - start.z) / range,
+        }
+      : v;
+    const t = playerDistance(o, relative, moving ? start : q, range);
+    if (t < (hit.d ?? Infinity)) hit = { q, d: t };
+  }
+  return hit;
+}
+export function aimFactor(w, p, targets, enabled) {
+  if (!enabled) return 1;
+  return ray(w, eye(p), aim(p), 32, targets).q ? 1 - cfg.aimSlowdown : 1;
+}
+export function visible(w, o, t) {
+  const r = dist(o, t);
+  if (!r) return true;
+  return !ray(
+    w,
+    o,
+    { x: (t.x - o.x) / r, y: (t.y - o.y) / r, z: (t.z - o.z) / r },
+    r,
+  ).id;
+}
+export function lootTarget(w, p, drops) {
+  const o = eye(p),
+    v = aim(p);
+  let best,
+    score = Infinity;
+  for (const a of drops) {
+    const r = dist(o, a);
+    if (r > 5) continue;
+    const along = (a.x - o.x) * v.x + (a.y - o.y) * v.y + (a.z - o.z) * v.z;
+    const miss = Math.sqrt(Math.max(0, r * r - along * along));
+    if (along <= 0 || miss > 0.32 || miss / along >= score || !visible(w, o, a))
+      continue;
+    best = a;
+    score = miss / along;
+  }
+  return best;
 }

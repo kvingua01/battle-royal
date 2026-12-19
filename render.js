@@ -1,6 +1,7 @@
 import * as T from "three";
-import { palette, pass, eye, aim, ray } from "./world.js";
-import { colors, base, border, weapons, blocks } from "./rules.js";
+import { iconData } from "./icons.js";
+import { bodyParts, key, palette, pass, eye, aim, ray } from "./world.js";
+import { foods, colors, base, border, weapons, blocks } from "./rules.js";
 let renderer, scene, cam, w, atlas, ring, outline, hand, handKey, arm, water;
 let chunks = new Map(),
   actors = new Map(),
@@ -99,7 +100,7 @@ function chunk(cx, cz) {
       if (!h) continue;
       for (let y = Math.max(0, h - 15); y <= Math.max(38, h + 14); y++) {
         let id = w.get(x, y, z);
-        if (!id) continue;
+        if (!id || w.opened.has(key(x, y, z))) continue;
         let arr = parts[+(id === 8)];
         for (let [dx, dy, dz, u, v] of faces) {
           let adj = w.get(x + dx, y + dy, z + dz);
@@ -177,6 +178,7 @@ export function edit([x, y, z, id]) {
 }
 export function init(world) {
   w = world;
+  w.opened = new Set();
   if (!renderer) {
     renderer = new T.WebGLRenderer({ antialias: false });
     document.body.prepend(renderer.domElement);
@@ -232,6 +234,7 @@ export function stop() {
   ring.material.dispose();
   outline.material.dispose();
   actors.clear();
+  ground.clear();
   chunks.clear();
   particles = [];
   objects = [];
@@ -287,26 +290,22 @@ function equipment(parent, i) {
 function avatar(p) {
   let g = new T.Group();
   scene.add(g);
-  let part = (j, y, width, height, depth, c) =>
+  const skin = [0xe5a779, 0x288ba2, 0x393e61, 0x422e31, 0xc48353, 0xc48353];
+  bodyParts.forEach(([x, y, width, height, depth], j) =>
     box(
       g,
-      0,
+      x,
       y,
       0,
       width,
       height,
       depth,
-      colors[p.armor[j]?.t] || c,
+      colors[p.armor[j]?.t] || skin[j],
       !!p.armor[j]?.e,
-    );
-  part(0, 1.54, 0.52, 0.5, 0.5, 0xe5a779);
-  part(1, 1, 0.58, 0.62, 0.34, 0x288ba2);
-  part(2, 0.47, 0.49, 0.46, 0.32, 0x393e61);
-  part(3, 0.13, 0.5, 0.26, 0.36, 0x422e31);
-  for (let j of [-1, 1]) {
+    ),
+  );
+  for (let j of [-1, 1])
     box(g, j * 0.12, 1.53, -0.26, 0.07, 0.06, 0.015, 0x201826);
-    box(g, j * 0.37, 1, 0, 0.15, 0.57, 0.22, 0xc48353);
-  }
   g.weapon = equipment(g, p.hand);
   g.weapon.position.set(0.4, 0.83, -0.31);
   let c = document.createElement("canvas");
@@ -396,7 +395,8 @@ export function draw(state, p, dt) {
   }
   for (let m of objects) scene.remove(m);
   objects = [];
-  for (let a of [...state.shots, ...state.drops]) {
+  drawLoot(state.drops, p);
+  for (let a of state.shots) {
     let m = box(
       scene,
       a.x,
@@ -418,4 +418,84 @@ export function draw(state, p, dt) {
   });
   renderer.render(scene, cam);
   return h;
+}
+
+export function displayedTargets(state, p) {
+  return state.ps
+    .filter((q) => q.hp > 0 && q.id !== p.id)
+    .map((q) => {
+      const a = actors.get(q.id);
+      if (!a) return q;
+      const { x, y, z } = a.position;
+      return { ...q, x, y, z };
+    });
+}
+export function openLid([x, y, z, id]) {
+  const k = key(x, y, z);
+  if (w.opened.has(k)) return;
+  w.opened.add(k);
+  const cx = Math.floor(x / 16),
+    cz = Math.floor(z / 16);
+  if (chunks.has(cx + "," + cz)) chunk(cx, cz);
+  const g = new T.Group();
+  g.position.set(x + 0.5, y, z + 0.5);
+  scene.add(g);
+  const trim = "#" + palette[id];
+  box(g, 0, 0.32, 0, 0.98, 0.6, 0.98, 0x764021);
+  box(g, 0, 0.61, 0, 1, 0.1, 1, trim);
+  box(g, 0, 0.67, 0, 0.83, 0.02, 0.83, 0x231622);
+  box(g, 0, 0.44, 0.5, 0.14, 0.23, 0.05, 0xffcf64);
+  box(g, 0, 0.98, -0.42, 1, 0.75, 0.16, trim);
+  box(g, 0, 0.98, -0.42, 0.87, 0.62, 0.18, 0x522616);
+}
+const ground = new Map();
+function lootSprite({ i, rarity }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 96;
+  const g = canvas.getContext("2d"),
+    b = base(i);
+  const { path, tint } = iconData(b, foods[b], colors[i.t]);
+  const enchanted = i.book || Object.keys(i.e || {}).length;
+  const light = enchanted
+    ? "#ce67ff"
+    : colors[i.t] || (rarity >= 0 ? "#" + palette[20 + rarity] : tint);
+  const glow = g.createRadialGradient(48, 48, 0, 48, 48, 48);
+  glow.addColorStop(0, light);
+  glow.addColorStop(1, light + "00");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, 96, 96);
+  g.translate(16, 16);
+  g.scale(4, 4);
+  const shape = new Path2D(path);
+  g.strokeStyle = enchanted ? "#8c19ed" : "#22132e";
+  g.lineWidth = 1.4;
+  g.stroke(shape);
+  g.fillStyle = tint;
+  g.fill(shape);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  map.magFilter = T.NearestFilter;
+  const m = new T.Sprite(new T.SpriteMaterial({ map, depthWrite: false }));
+  m.scale.setScalar(0.64);
+  scene.add(m);
+  return m;
+}
+function drawLoot(drops, p) {
+  const now = performance.now() / 1000,
+    seen = new Set();
+  for (const d of drops) {
+    if (Math.hypot(d.x - p.x, d.z - p.z) > 42) continue;
+    seen.add(d.id);
+    if (!ground.has(d.id)) ground.set(d.id, lootSprite(d));
+    const m = ground.get(d.id);
+    m.position.set(d.x, d.y + 0.045 * Math.sin(now * 2 + d.id), d.z);
+    m.material.rotation = 0.19 * Math.sin(now * 1.6 + d.id);
+  }
+  for (const [id, m] of ground)
+    if (!seen.has(id)) {
+      scene.remove(m);
+      m.material.map.dispose();
+      m.material.dispose();
+      ground.delete(id);
+    }
 }

@@ -24,7 +24,7 @@ const paths = {
   Block: "M2 2h12v12H2Z",
   Material: "M1 9h2V7h2V5h8v2h2v4h-2v2H1Z",
 };
-export function glyph(i, b, food, color) {
+export function iconData(b, food, color) {
   let k = paths[b]
     ? b
     : b.includes("Potion")
@@ -44,11 +44,15 @@ export function glyph(i, b, food, color) {
       Arrow: "#e8eeff",
     }[k] ||
     "#ffce73";
+  return { path: paths[k], tint };
+}
+export function glyph(i, b, food, color) {
+  const { path, tint } = iconData(b, food, color);
   return (
     '<svg viewBox="0 0 16 16" style="color:' +
     tint +
     '" shape-rendering="crispEdges"><path d="' +
-    paths[k] +
+    path +
     '"/></svg>'
   );
 }

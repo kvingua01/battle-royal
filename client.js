@@ -20,8 +20,16 @@ import {
   weapons,
   count,
 } from "./rules.js";
-import { world, move, palette, dist } from "./world.js";
-import { init, stop, draw, edit } from "./render.js";
+import {
+  world,
+  move,
+  palette,
+  dist,
+  aimFactor,
+  lootTarget,
+  key as voxelKey,
+} from "./world.js";
+import { init, stop, draw, edit, openLid, displayedTargets } from "./render.js";
 const $ = (s) => document.querySelector(s),
   ui = $("#ui"),
   hud = $("#hud");
@@ -45,14 +53,13 @@ let ws,
   state,
   me,
   inv = [],
-  chest,
+  hitUntil = 0,
   screen = "home",
   result,
   selected = -1,
   carried = 0,
-  chestId = null,
-  rarity = null,
-  closing = false,
+  heldDirection = 0,
+  repeatAt = 0,
   pointerX = 0,
   pointerY = 0,
   watch = 0,
@@ -75,6 +82,7 @@ const defaults = {
   pad: 1,
   dead: 0.18,
   invert: false,
+  assist: true,
   key: {
     forward: "KeyW",
     back: "KeyS",
@@ -135,6 +143,8 @@ function sound(type) {
   osc.frequency.value =
     {
       hit: 100,
+      confirm: 1020,
+      pickup: 670,
       open: 530,
       step: 65,
       mine: 125,
@@ -186,9 +196,7 @@ function connect() {
         show("lobby");
     }
     if (m.start) {
-      chest = null;
-      chestId = null;
-      closing = false;
+      hitUntil = 0;
       $("#toast").textContent = "";
       result = null;
       w = world(m.start.n, m.start.seed);
@@ -198,26 +206,20 @@ function connect() {
       show("game");
     }
     if (m.inv) {
-      const previous = chest,
-        source = JSON.stringify(at(selected));
+      const source = JSON.stringify(at(selected));
       inv = m.inv;
-      if (!m.chest) closing = false;
-      chest = closing ? null : m.chest;
-      chestId = chest ? m.chestId : null;
-      rarity = m.rarity;
       if (source !== JSON.stringify(at(selected))) selected = -1;
-      if (chest && screen === "game") show("bag");
-      else if (previous && !chest && screen === "bag") show("game");
-      else if (screen === "bag") menu();
+      if (screen === "bag") menu();
     }
+    if (m.opened && w) openLid(m.opened);
     if (m.state) {
       state = m.state;
       let p = state.ps.find((q) => q.id === id);
       if (me && p.hp > 0) {
         p.yaw = me.yaw;
         p.pitch = me.pitch;
-        if (dist(me, p) < 0.8)
-          for (let k of ["x", "z"]) p[k] += (me[k] - p[k]) * 0.55;
+        if (dist(me, p) < 0.5)
+          for (let k of ["x", "z"]) p[k] += (me[k] - p[k]) * 0.35;
       }
       me = p;
       if (!p.hp && screen === "bag") show("game");
@@ -226,7 +228,11 @@ function connect() {
       edit(m.edit);
       sound(m.edit[3] ? "build" : "mine");
     }
-    if (m.sound) sound(m.sound);
+    if (m.sound === "hit" && m.attacker === id) {
+      hitUntil = performance.now() + 230;
+      if (me && m.swing != null) me.swing = m.swing;
+      sound("confirm");
+    } else if (m.sound && (m.sound !== "hit" || m.at === id)) sound(m.sound);
     if (m.chat) {
       chat.unshift(m.chat);
       chat.length = Math.min(4, chat.length);
@@ -250,7 +256,7 @@ function online() {
 }
 function reset() {
   if (w) stop();
-  w = room = me = state = result = chest = null;
+  w = room = me = state = result = null;
   inv = [];
   chat = [];
   hud.innerHTML = "";
@@ -260,19 +266,16 @@ const btn = (a, t, c = "") =>
   back = () => btn("back", "Back"),
   panel = (t, body) => "<section><h2>" + t + "</h2>" + body + "</section>";
 function show(s) {
-  if (screen === "bag" && s !== "bag" && chest) {
-    closing = true;
-    chest = null;
-    chestId = null;
-    send("close");
-  }
   screen = s;
   remap = null;
   selected = hover = -1;
   keys = {};
   if (s !== "game") {
     document.exitPointerLock?.();
-    if (w && !(s === "bag" && chest)) send("close");
+    if (w) {
+      send("close");
+      if (me) send("input", input());
+    }
   }
   menu();
   if (s === "game" && !padMode) lock();
@@ -390,7 +393,7 @@ function menu() {
     case "help":
       html = panel(
         "How to Play",
-        "<p>Play joins an open lobby or creates one. Gather 2–10 players. The host starts the ten-second countdown.</p><p>Rush the three central chests or search the six biomes. Stay inside the shrinking ring and be the last survivor.</p><p><b>WASD</b> move · <b>Ctrl</b> sprint · <b>Shift</b> sneak · <b>Space</b> jump, swim or climb · <b>M</b> map</p><p><b>Left click</b> strike or hold to mine. Wait for the charge bar. <b>Right click</b> use, equip or build. Hold and release to shoot or throw a trident.</p><p><b>F</b> chest · <b>E</b> inventory and crafting · <b>Q</b> drop · <b>1–9</b> or wheel to select · <b>T</b> chat · <b>Esc</b> settings</p><p>Shift-click to transfer. Select a book or kit and then its target. Right-click a stack to split. Carry up to five building blocks.</p><p>Controller uses both sticks, D-pad to navigate, A to confirm, B to return, LB to transfer. See Settings to remap.</p>" +
+        "<p>Play joins an open lobby or creates one. Gather 2–10 players. The host starts the ten-second countdown.</p><p>Rush the three central chests or search the six biomes. Stay inside the shrinking ring and be the last survivor.</p><p><b>WASD</b> move · <b>Ctrl</b> sprint · <b>Shift</b> sneak · <b>Space</b> jump, swim or climb · <b>M</b> map</p><p><b>Left click</b> strike or hold to mine. Wait for the charge bar. <b>Right click</b> use, equip or build. Hold and release to shoot or throw a trident.</p><p><b>F</b> open chest or collect targeted loot · <b>E</b> inventory and crafting · <b>Q</b> drop · <b>1–9</b> or wheel to select · <b>T</b> chat · <b>Esc</b> settings</p><p>Shift-click to transfer. Select a book or kit and then its target. Right-click a stack to split. Carry up to five building blocks.</p><p>Controller uses both sticks, D-pad to navigate, A to confirm, B to return, LB to transfer, RT to split, R3 to drop. See Settings to remap.</p>" +
           back(),
       );
       break;
@@ -412,6 +415,11 @@ function menu() {
                 '"></label>',
             )
             .join("") +
+          btn(
+            "assist",
+            "Controller aim slowdown · " +
+              (prefs.assist === false ? "Off" : "5%"),
+          ) +
           btn("invert", "Invert Y · " + (prefs.invert ? "On" : "Off")) +
           btn("defaults", "Reset Controls") +
           (w ? btn("leave", "Leave Match") : "") +
@@ -463,8 +471,7 @@ function menu() {
   if ($("#name")) $("#name").value = name;
   if ($("#msg")) $("#msg").focus();
   if ($("section")) $("section").scrollTop = scroll;
-  if (screen === "bag" && chest && padMode && !old)
-    $('[data-a="slot40"]')?.focus();
+  if (screen === "bag" && padMode && !old) $('[data-a="slot36"]')?.focus();
   if (screen === "bag" && selected >= 0 && !padMode) positionCursor();
   if (screen === "bag" && !padMode) {
     const target = document.elementFromPoint(pointerX, pointerY);
@@ -478,6 +485,7 @@ function backTo() {
 }
 function action(a) {
   if (!a) return;
+  if (a === "recipes") return;
   if (a.startsWith("slot")) return choose(+a.slice(4));
   if (a.startsWith("bind:")) {
     remap = a.split(":").slice(1);
@@ -513,6 +521,11 @@ function action(a) {
       break;
     case "back":
       show(backTo());
+      break;
+    case "assist":
+      prefs.assist = prefs.assist === false;
+      save();
+      menu();
       break;
     case "invert":
       prefs.invert = !prefs.invert;
@@ -573,7 +586,7 @@ const label = (i) =>
           ? i.book + " " + ["", "I", "II", "III"][i.l]
           : i.name)
     : "";
-const at = (j) => (j < 40 ? inv[j] : chest?.[j - 40]);
+const at = (j) => inv[j];
 function slot(j, hot = false) {
   let i = at(j);
   if (!hot && j === selected && i)
@@ -620,42 +633,19 @@ function bag() {
       carried +
       "</div>"
     : "";
-  if (chest)
-    return (
-      '<section class="bag storage"><div class="storageTitle"><strong class="rarity r' +
-      rarity +
-      '">' +
-      ["Common", "Uncommon", "Rare", "Legendary"][rarity] +
-      " Chest</strong><small>" +
-      chest.filter(Boolean).length +
-      " / 6 slots</small></div>" +
-      grid(40, 6) +
-      '<div class="storageTitle">Inventory <small>' +
-      blockCount(inv) +
-      " / 5 building blocks</small></div>" +
-      grid(9, 27) +
-      "Hotbar" +
-      grid(0, 9) +
-      '<div id="tip">Hover or focus an item to inspect it.</div><div class="storageTitle"><small>' +
-      (padMode
-        ? "A · Pick / place &nbsp; RT · Split / place one &nbsp; LB · Transfer"
-        : "Click · Pick / place &nbsp; Right click · Half / one &nbsp; Shift · Transfer") +
-      "</small>" +
-      btn("back", padMode ? "Close" : "Esc · Close") +
-      "</div>" +
-      cursor +
-      "</section>"
-    );
   return (
     cursor +
     '<section class="bag">' +
+    (padMode
+      ? '<div class="padHelp">D-pad / stick · Navigate &nbsp; A · Pick / place / apply &nbsp; B · Close<br>RT · Split / one &nbsp; LB · Equip / transfer &nbsp; R3 · Drop<br>RB · Recipes &nbsp; ← → · Choose &nbsp; A · Craft</div>'
+      : "") +
     "Armor · " +
     blockCount(inv) +
     "/5 blocks" +
     grid(36, 4) +
     grid(9, 27) +
     grid(0, 9) +
-    '<div id="tip">Select a kit or book, then equipment. Shift-click to transfer.</div><div class="row"><select id="recipe">' +
+    '<div id="tip">Select a kit or book, then equipment.</div><div class="row"><select id="recipe" data-a="recipes">' +
     recipes
       .map(
         ([i, c], j) =>
@@ -695,7 +685,7 @@ function positionCursor() {
 }
 function quick(j) {
   if (!at(j)) return;
-  send("quick", { j, chestId, expected: JSON.stringify(at(j)) });
+  send("quick", { j, expected: JSON.stringify(at(j)) });
   selected = -1;
   menu();
 }
@@ -713,13 +703,6 @@ function choose(j, right = false) {
     if (y && y.name === i.name && max(i) > 1)
       amount = Math.min(amount, max(i) - y.n);
     else if (y && (right || amount < i.n)) return;
-    if (selected >= 40 && j < 40 && blocks.includes(i.name))
-      amount = Math.min(
-        amount,
-        cfg.cap -
-          blockCount(inv) +
-          (blocks.includes(y?.name) && i.name !== y.name ? y.n : 0),
-      );
     if (amount <= 0) {
       say("No space for this stack");
       return;
@@ -730,7 +713,6 @@ function choose(j, right = false) {
       amount,
       single: right,
       target: JSON.stringify(y ?? null),
-      chestId,
       expected: JSON.stringify(i),
     });
     carried -= amount;
@@ -896,6 +878,22 @@ const clock = (t) =>
   String(Math.floor(Math.max(0, t) % 60)).padStart(2, "0");
 let previous = "";
 function overlay(p, h, alive) {
+  const drop = lootTarget(w, p, state.drops),
+    i = drop?.i;
+  const prompt = padMode
+    ? prefs.buttons.open === 2
+      ? "X / □"
+      : "Button " + prefs.buttons.open
+    : prefs.key.open.replace("Key", "");
+  const itemText = i
+    ? label(i) +
+      " ×" +
+      i.n +
+      Object.entries(i.e || {})
+        .map(([k, v]) => " · " + k + " " + ["", "I", "II", "III"][v])
+        .join("")
+    : "";
+
   let t = state.time,
     out = Math.hypot(p.x, p.z) - border(w.n, t).radius;
   let msg =
@@ -905,11 +903,13 @@ function overlay(p, h, alive) {
         ? "Spectating " + p.name + " · Click to cycle"
         : out >= 0
           ? "OUTSIDE BORDER · " + Math.ceil(out) + " m"
-          : h.id >= 20
-            ? "Interact · Chest"
-            : !document.pointerLockElement && !padMode
-              ? "Click to capture mouse"
-              : "";
+          : drop
+            ? prompt + " · Take " + itemText
+            : h.id >= 20 && !w.opened.has(voxelKey(h.x, h.y, h.z))
+              ? prompt + " · Open chest"
+              : !document.pointerLockElement && !padMode
+                ? "Click to capture mouse"
+                : "";
   let progress = p.mine
     ? 1 - p.mine.left
     : p.eat
@@ -918,6 +918,7 @@ function overlay(p, h, alive) {
         ? (t - p.charge) / stats(p.hand).c
         : 1 - p.cool / p.period;
   let html =
+    (performance.now() < hitUntil ? '<div class="hitMarker">×</div>' : "") +
     '<header><div class="strip">' +
     alive.length +
     " alive &nbsp; " +
@@ -964,14 +965,16 @@ function control(k, on) {
   keys[k] = on;
   if (!on) {
     if (w && k === "attack") send("release");
-    if (w && k === "use") send("fire");
+    if (w && me && k === "use" && screen === "game") {
+      send("input", input());
+      send("fire");
+    }
     return;
   }
   if (screen === "bag" && hover >= 0 && k.startsWith("slot")) {
     send("move", {
       j: hover,
       k: +k.slice(4) - 1,
-      chestId,
       expected: JSON.stringify(at(hover)),
     });
     selected = -1;
@@ -982,8 +985,7 @@ function control(k, on) {
     return;
   }
   if (screen !== "game") {
-    if (k === "pause" || (k === "open" && chest) || (k === screen && w))
-      show(backTo());
+    if (k === "pause" || (k === screen && w)) show(backTo());
     else if (k === "chat" && screen === "lobby") show("chat");
     return;
   }
@@ -998,7 +1000,7 @@ function control(k, on) {
   }
   if (k === "attack" || k === "open" || k === "use") {
     send("input", input());
-    send(k);
+    send(k, k === "open" ? { id: lootTarget(w, me, state.drops)?.id } : {});
     if (k === "use" && foods[me.hand?.name])
       sound(me.hand.name.includes("Potion") ? "drink" : "eat");
   }
@@ -1019,18 +1021,6 @@ function key(code, on) {
   let k = Object.keys(prefs.key).find((k) => prefs.key[k] === code);
   control(k, on);
 }
-// Handle Escape before focused slots or remapped gameplay keys.
-// Some browsers consume the initial press when releasing pointer lock.
-function closeChestOnEscape(e) {
-  if (screen !== "bag" || !chest) return;
-  if (e.key !== "Escape" && e.code !== "Escape") return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  padMode = false;
-  show("game");
-}
-window.addEventListener("keydown", closeChestOnEscape, true);
-window.addEventListener("keyup", closeChestOnEscape, true);
 window.onkeydown = (e) => {
   padMode = false;
   if (e.repeat) return;
@@ -1067,10 +1057,6 @@ window.onmousedown = (e) => {
     return;
   }
   if (screen !== "game") {
-    if (chest && prefs.key.open === "Mouse" + e.button) {
-      show("game");
-      return;
-    }
     sound("click");
     return;
   }
@@ -1094,7 +1080,7 @@ window.onblur = () => {
   keys = {};
   if (w) send("close");
 };
-// Esc can release pointer lock after the chest has already closed.
+// Esc can release pointer lock after an inventory has already closed.
 // Only an explicit pause input should open Settings.
 document.onpointerlockchange = () => {
   if (!document.pointerLockElement && screen === "game" && !padMode) {
@@ -1122,7 +1108,8 @@ function navigate(j) {
     t = document.activeElement,
     i = a.indexOf(t);
   if (j === 0) {
-    if (t?.tagName === "BUTTON") t.click();
+    if (t?.id === "recipe") action("craft");
+    else if (t?.tagName === "BUTTON") t.click();
     else a.find((x) => x.tagName === "BUTTON")?.click();
     return;
   }
@@ -1131,11 +1118,21 @@ function navigate(j) {
     return;
   }
   const focused = slotId({ target: t });
+  if (screen === "bag" && j === 5) {
+    $("#recipe").focus();
+    return;
+  }
   if (screen === "bag" && j === 7 && focused >= 0) {
     choose(focused, true);
     return;
   }
-  if ((j === 4 || (!chest && j === 2)) && focused >= 0) {
+  if (screen === "bag" && j === 11 && focused >= 0) {
+    selected = -1;
+    send("drop", { j: focused });
+    menu();
+    return;
+  }
+  if ((j === 4 || j === 2) && focused >= 0) {
     quick(focused);
     return;
   }
@@ -1154,14 +1151,25 @@ function navigate(j) {
     t.dispatchEvent(new Event("input", { bubbles: true }));
     return;
   }
-  // The chest row has six columns, while storage and hotbar have nine.
-  if (chest && i >= 0 && j < 14) {
-    if (j === 13 && i < 6) {
-      a[i + 6].focus();
-      return;
-    }
-    if (j === 12 && i >= 6 && i < 15) {
-      a[Math.min(5, i - 6)].focus();
+  if (screen === "bag" && i >= 0) {
+    // Row lengths differ between armor, storage, recipes and action buttons.
+    const rows = [
+      [0, 1, 2, 3],
+      ...[4, 13, 22, 31].map((first) =>
+        Array.from({ length: 9 }, (_, k) => first + k),
+      ),
+      [40, 41],
+      [42, 43],
+    ];
+    const r = rows.findIndex((row) => row.includes(i));
+    if (r >= 0) {
+      const column = rows[r].indexOf(i);
+      const row = rows[(r + (j < 14 ? dir : 0) + rows.length) % rows.length];
+      const col =
+        j < 14
+          ? Math.min(row.length - 1, column)
+          : (column + dir + row.length) % row.length;
+      a[row[col]]?.focus();
       return;
     }
   }
@@ -1182,23 +1190,53 @@ function gamepad(dt) {
     return;
   }
   let [x, z, a, b] = g.axes.map((x) => (Math.abs(x) > prefs.dead ? x : 0));
-  pad = { x, z: -z };
+  pad = screen === "game" ? { x, z: -z } : {};
+  if (screen === "bag") {
+    let direction = [12, 13, 14, 15].find((j) => g.buttons[j]?.pressed);
+    if (!direction && Math.max(Math.abs(x), Math.abs(z)) > 0.55)
+      direction =
+        Math.abs(x) > Math.abs(z) ? (x > 0 ? 15 : 14) : z > 0 ? 13 : 12;
+    const now = performance.now();
+    if (direction && (heldDirection !== direction || now >= repeatAt)) {
+      if (!padMode) {
+        padMode = true;
+        menu();
+      }
+      navigate(direction);
+      repeatAt = now + (direction === heldDirection ? 160 : 360);
+    }
+    heldDirection = direction;
+  } else heldDirection = 0;
   if (screen === "game" && (x || z || a || b)) {
     padMode = true;
-    look(a * dt * 3 * prefs.pad, b * dt * 3 * prefs.pad);
+    if ((a || b) && me && me.hp) {
+      const scale =
+        dt *
+        3 *
+        prefs.pad *
+        aimFactor(w, me, displayedTargets(state, me), prefs.assist !== false);
+      look(a * scale, b * scale);
+    }
   }
   g.buttons.forEach(({ pressed }, j) => {
     if (!!lastPad[j] === pressed) return;
     lastPad[j] = pressed;
+    if (screen === "bag" && j >= 12 && j <= 15) return;
+    if (pressed) {
+      ctx ??= new AudioContext();
+      if (ctx.state !== "running") ctx.resume();
+    }
     padMode = true;
     if (remap?.[0] === "buttons" && pressed) {
       bind("buttons", j);
       return;
     }
     let k = Object.keys(prefs.buttons).find((k) => prefs.buttons[k] === j);
-    if (screen === "game" || !pressed) control(k, pressed);
-    else if (k === "pause" || (chest && k === "open") || k === screen)
-      show(backTo());
+    if (screen === "bag" && pressed) {
+      if (j === 3 || j === 9) show("game");
+      else navigate(j);
+    } else if (screen === "game" || !pressed) control(k, pressed);
+    else if (k === "pause" || k === screen) show(backTo());
     else navigate(j);
   });
 }
@@ -1210,9 +1248,9 @@ function input() {
     z: active ? pad.z || val("forward") - val("back") : 0,
     yaw: me.yaw,
     pitch: me.pitch,
-    sprint: keys.sprint,
-    sneak: keys.sneak,
-    jump: keys.jump,
+    sprint: active && keys.sprint,
+    sneak: active && keys.sneak,
+    jump: active && keys.jump,
   };
 }
 setInterval(() => {
