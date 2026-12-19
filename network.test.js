@@ -1,3 +1,4 @@
+import { world, eye, aim, ray } from "./world.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -76,10 +77,31 @@ test(
     assert(!waiting.start);
     assert(waiting.room.active);
     await until(() => a.state.time > 0.2, 13000);
-    a.send("attack");
-    await until(() => a.edit && b.edit);
-    assert.deepEqual(a.edit, b.edit);
-    assert.equal(a.edit[3], 0);
+    // Use the larger arena to find a spawn facing hand-mineable ground.
+    // A fixed ray can hit stone or ice, both of which require a pickaxe.
+    const arena = world(10, host.start.seed);
+    await until(() => others[0].state.time > 0);
+    const miner = others.find((c) => {
+      const p = c.state.ps.find((q) => q.id === c.id);
+      const hit = ray(
+        arena,
+        eye(p),
+        aim({ yaw: p.yaw + Math.PI, pitch: -0.55 }),
+        5,
+      );
+      return (
+        [1, 2, 6, 7, 9].includes(hit.id) &&
+        Math.hypot(hit.x + 0.5, hit.z + 0.5) > 9
+      );
+    });
+    assert(miner);
+    const yaw = miner.state.ps.find((q) => q.id === miner.id).yaw + Math.PI;
+    miner.send("input", { x: 0, z: 0, pitch: -0.55, yaw });
+    miner.send("attack");
+    await until(() => others.every((c) => c.edit));
+    for (const c of others) assert.deepEqual(c.edit, miner.edit);
+    assert.equal(miner.edit[3], 0);
+    assert(!a.edit && !b.edit);
     async function approach(c, dir) {
       let yaw = dir === 1 ? -0.09 : Math.PI + 0.09;
       let input = (z) =>

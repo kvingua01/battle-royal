@@ -108,8 +108,17 @@ with sync_playwright() as playwright:
     assert page.evaluate("bag.inv[9]") == initial[0]
     page.locator('[data-a="slot9"]').click(modifiers=["Shift"])
     page.wait_for_function("!bag.inv[9] && bag.chest[0]")
-    page.keyboard.press("Escape")
-    page.wait_for_function("!bag.chest")
+    for shortcut in ("e", "Escape", "release-only"):
+        chest_slot.focus()
+        if shortcut == "release-only":
+            chest_slot.dispatch_event("keyup", {"key": "Escape"})
+        else:
+            page.keyboard.press(shortcut)
+        page.wait_for_function("!bag.chest && !document.querySelector('#ui section')")
+        page.wait_for_selector("#cross")
+        if shortcut != "release-only":
+            page.keyboard.press("f")
+            page.wait_for_selector(".storage")
     press(2)
     page.wait_for_selector(".storage")
     assert page.evaluate("bag.chest") == initial

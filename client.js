@@ -641,7 +641,7 @@ function bag() {
         ? "A · Pick / place &nbsp; RT · Split / place one &nbsp; LB · Transfer"
         : "Click · Pick / place &nbsp; Right click · Half / one &nbsp; Shift · Transfer") +
       "</small>" +
-      btn("back", "Close") +
+      btn("back", padMode ? "Close" : "Esc · Close") +
       "</div>" +
       cursor +
       "</section>"
@@ -1019,13 +1019,21 @@ function key(code, on) {
   let k = Object.keys(prefs.key).find((k) => prefs.key[k] === code);
   control(k, on);
 }
+// Handle Escape before focused slots or remapped gameplay keys.
+// Some browsers consume the initial press when releasing pointer lock.
+function closeChestOnEscape(e) {
+  if (screen !== "bag" || !chest) return;
+  if (e.key !== "Escape" && e.code !== "Escape") return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  padMode = false;
+  show("game");
+}
+window.addEventListener("keydown", closeChestOnEscape, true);
+window.addEventListener("keyup", closeChestOnEscape, true);
 window.onkeydown = (e) => {
   padMode = false;
   if (e.repeat) return;
-  if (chest && e.code === "Escape") {
-    show("game");
-    return;
-  }
   if (remap) {
     e.preventDefault();
     key(e.code, true);
