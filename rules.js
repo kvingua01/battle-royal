@@ -213,7 +213,7 @@ export const count = (inv, name) =>
     inv.reduce((s, i) => s + (i?.name === name ? i.n : 0), 0),
   blockCount = (a) => blocks.reduce((s, b) => s + count(a, b), 0);
 export const max = (i) =>
-  i.t != null || i.book || i.kit || i.name === "Grappling Hook"
+  i.t != null || i.kit || i.name === "Grappling Hook"
     ? 1
     : foods[i.name]
       ? 8
@@ -253,9 +253,8 @@ export function craft(a, j) {
 export function apply(a, j, k) {
   let x = a[j],
     y = a[k];
-  if (!x || y?.t == null) return false;
-  if (x.kit === y.t + 1) y.t++;
-  else if (!x.book || !enchant(y, x.book, x.l)) return false;
+  if (y?.t == null || x?.kit !== y.t + 1) return false;
+  y.t++;
   take(a, j);
   return true;
 }
@@ -267,6 +266,9 @@ export const odds = [
   ],
   magic = [0.05, 0.15, 0.35, 0.7],
   special = [0.02, 0.06, 0.2, 0.5];
+const chestMaterials = [...materials, "String", "Flint", "Feather"];
+// Sticks use three times one material's original share of the 14% roll.
+const stickChance = 3 * (0.14 / chestMaterials.length);
 export function loot(r, b, rand = Math.random) {
   let pick = (a) => a[Math.floor(rand() * a.length)],
     tier = () => {
@@ -274,12 +276,20 @@ export function loot(r, b, rand = Math.random) {
       return odds[r].findIndex((x) => (u -= x) < 0);
     },
     lvl = () => (rand() < 0.7 ? 1 : rand() < 0.8 ? 2 : 3),
-    book = (k) => ({ ...item("Book"), book: k, l: lvl() }),
     reg = spells.slice(0, 14);
   let a = [],
     size = 3 + Math.floor(rand() * 4);
-  if (b >= 0 && rand() < special[r])
-    a.push(rand() < 0.25 ? book(spells[14 + b]) : item(pick(exclusive[b])));
+  if (b >= 0 && rand() < special[r]) {
+    if (rand() < 0.25) {
+      const gear = item(
+        pick(["Sword", "Axe", "Dagger", "Spear", "Hammer", "Trident"]),
+        1,
+        tier(),
+      );
+      enchant(gear, spells[14 + b], lvl());
+      a.push(gear);
+    } else a.push(item(pick(exclusive[b])));
+  }
   while (a.length < size) {
     let u = rand(),
       x;
@@ -302,15 +312,11 @@ export function loot(r, b, rand = Math.random) {
           for (let tries = 0; tries < 40; tries++)
             if (enchant(x, pick(reg), lvl())) break;
     } else if (u < 0.62) x = item(pick(Object.keys(foods).slice(0, 7)));
-    else if (u < 0.76)
-      x = item(
-        pick([...materials, "String", "Flint", "Feather"]),
-        pick([1, 2, 3]),
-      );
+    else if (u >= 1 - stickChance) x = item("Stick", pick([2, 3, 4, 5]));
+    else if (u < 0.76 || u >= 0.93)
+      x = item(pick(chestMaterials), pick([1, 2, 3]));
     else if (u < 0.85) x = item("Arrow", 8);
-    else if (u < 0.93)
-      x = { ...item("Upgrade"), kit: 1 + Math.floor(rand() ** 2 * 4) };
-    else x = book(pick(reg));
+    else x = { ...item("Upgrade"), kit: 1 + Math.floor(rand() ** 2 * 4) };
     a.push(x);
   }
   return a;

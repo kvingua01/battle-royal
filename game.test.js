@@ -74,6 +74,7 @@ test("map sizes, deterministic world, sectors, rarity totals and spawn safety", 
   }
 });
 test("loot tables, exclusivity, rarity and magic frequencies", () => {
+  const seen = new Set();
   let seed = 882,
     random = () =>
       ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
@@ -81,15 +82,25 @@ test("loot tables, exclusivity, rarity and magic frequencies", () => {
     let counts = Array(5).fill(0),
       equipment = 0,
       enchanted = 0,
-      hits = 0;
+      hits = 0,
+      sticks = Array(7).fill(0);
     for (let j = 0; j < 14000; j++) {
       let b = (j % 7) - 1,
         a = loot(r, b, random);
       assert(a.length >= 3 && a.length <= 6);
       for (let i of a) {
         let sector = exclusive.findIndex((x) => x.includes(i.name));
-        if (i.book && spells.indexOf(i.book) >= 14)
-          sector = spells.indexOf(i.book) - 14;
+        assert(i.name !== "Book" && !i.book);
+        if (i.name === "Stick") {
+          assert(i.n >= 2 && i.n <= 5);
+          sticks[b + 1]++;
+        }
+        assert(Object.keys(i.e || {}).length <= 2);
+        for (const [key, level] of Object.entries(i.e || {})) {
+          seen.add(key);
+          assert([1, 2, 3].includes(level));
+          if (spells.indexOf(key) >= 14) sector = spells.indexOf(key) - 14;
+        }
         if (sector >= 0) {
           assert.equal(sector, b);
           hits++;
@@ -100,12 +111,23 @@ test("loot tables, exclusivity, rarity and magic frequencies", () => {
         }
       }
     }
+    assert(sticks.every((n) => n > 0));
     assert(Math.abs(hits / 12000 - special[r]) < 0.016);
     assert(Math.abs(enchanted / equipment - magic[r]) < 0.018);
     counts.forEach((n, t) =>
       assert(Math.abs(n / equipment - odds[r][t] / 100) < 0.018),
     );
   }
+  assert.equal(seen.size, 20);
+  assert.deepEqual(seen, new Set(spells));
+});
+test("stick roll covers 5.25% of eligible slots", () => {
+  let hits = 0;
+  for (let n = 0; n < 10000; n++) {
+    const draws = [0, n / 10000];
+    if (loot(0, -1, () => draws.shift() ?? 0.5)[0].name === "Stick") hits++;
+  }
+  assert.equal(hits, 525);
 });
 test("craft every recipe atomically", () => {
   for (let [j, [out, cost]] of recipes.entries()) {
@@ -148,7 +170,7 @@ test("combined cap and mining whitelist", () => {
   for (let j = 0; j < 5; j++) assert(add(a, item(blocks[j % 3])));
   assert(!add(a, item(blocks[1])));
   assert.equal(blockCount(a), 5);
-  for (let m of materials) assert(add(a, item(m, 64)));
+  for (let m of [...materials, "Stick"]) assert(add(a, item(m, 64)));
   for (let j = 0; j < 24; j++) {
     let d = mineDrop(j, () => 0);
     assert.equal(!!d, [3, 4].includes(j));

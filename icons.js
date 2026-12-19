@@ -18,7 +18,7 @@ const paths = {
   Crossbow: "M1 5h3V3h3V1h2v2h3v2h3v4h-2V7h-2V5H9v10H7V5H5v2H3v2H1Z",
   Potion: "M6 1h4v2H9v3h3v2h2v5h-2v2H4v-2H2V8h2V6h3V3H6Z",
   Food: "M8 4V2h2V1h3v2h-2v1h2v2h2v5h-2v3H9v-1H7v1H3v-3H1V6h2V4Z",
-  Book: "M2 3h2V1h10v12H4v2H2Zm2 8h9v1H4Z",
+  Stick: "M1 13h2v-2h2V9h2V7h2V5h2V3h2V1h2v4h-2v2h-2v2H9v2H7v2H5v2H1Z",
   Arrow: "M7 1h2v2h2v2h1v1H9v6h2v3H9v-1H7v1H5v-3h2V6H4V5h1V3h2Z",
   Upgrade: "M7 1h2v3h2v2h4v3h-4v2H9v4H7v-4H5V9H1V6h4V4h2Z",
   Block: "M2 2h12v12H2Z",
@@ -37,7 +37,7 @@ export function iconData(b, food, color) {
   let tint =
     color ||
     {
-      Book: "#c67bff",
+      Stick: "#cd9359",
       Potion: "#ff80ca",
       Food: "#ff9257",
       Block: "#b17b46",

@@ -393,7 +393,7 @@ function menu() {
     case "help":
       html = panel(
         "How to Play",
-        "<p>Play joins an open lobby or creates one. Gather 2–10 players. The host starts the ten-second countdown.</p><p>Rush the three central chests or search the six biomes. Stay inside the shrinking ring and be the last survivor.</p><p><b>WASD</b> move · <b>Ctrl</b> sprint · <b>Shift</b> sneak · <b>Space</b> jump, swim or climb · <b>M</b> map</p><p><b>Left click</b> strike or hold to mine. Wait for the charge bar. <b>Right click</b> use, equip or build. Hold and release to shoot or throw a trident.</p><p><b>F</b> open chest or collect targeted loot · <b>E</b> inventory and crafting · <b>Q</b> drop · <b>1–9</b> or wheel to select · <b>T</b> chat · <b>Esc</b> settings</p><p>Shift-click to transfer. Select a book or kit and then its target. Right-click a stack to split. Carry up to five building blocks.</p><p>Controller uses both sticks, D-pad to navigate, A to confirm, B to return, LB to transfer, RT to split, R3 to drop. See Settings to remap.</p>" +
+        "<p>Play joins an open lobby or creates one. Gather 2–10 players. The host starts the ten-second countdown.</p><p>Rush the three central chests or search the six biomes. Stay inside the shrinking ring and be the last survivor.</p><p><b>WASD</b> move · <b>Ctrl</b> sprint · <b>Shift</b> sneak · <b>Space</b> jump, swim or climb · <b>M</b> map</p><p><b>Left click</b> strike or hold to mine. Wait for the charge bar. <b>Right click</b> use, equip or build. Hold and release to shoot or throw a trident.</p><p><b>F</b> open chest or collect targeted loot · <b>E</b> inventory and crafting · <b>Q</b> drop · <b>1–9</b> or wheel to select · <b>T</b> chat · <b>Esc</b> settings</p><p>Shift-click to transfer. Select an upgrade kit and then its target. Right-click a stack to split. Carry up to five building blocks.</p><p>Controller uses both sticks, D-pad to navigate, A to confirm, B to return, LB to transfer, RT to split, R3 to drop. See Settings to remap.</p>" +
           back(),
       );
       break;
@@ -580,11 +580,7 @@ ui.onclick = (e) => {
 const label = (i) =>
   i
     ? (i.t != null ? tiers[i.t] + " " : "") +
-      (i.kit
-        ? tiers[i.kit] + " kit"
-        : i.book
-          ? i.book + " " + ["", "I", "II", "III"][i.l]
-          : i.name)
+      (i.kit ? tiers[i.kit] + " kit" : i.name)
     : "";
 const at = (j) => inv[j];
 function slot(j, hot = false) {
@@ -600,7 +596,7 @@ function slot(j, hot = false) {
     j +
     '" class="slot ' +
     ((hot ? me.slot : selected) === j ? "selected " : "") +
-    (i?.e || i?.book ? "glow" : "") +
+    (i?.e ? "glow" : "") +
     '">' +
     (i
       ? "<em>" +
@@ -645,7 +641,7 @@ function bag() {
     grid(36, 4) +
     grid(9, 27) +
     grid(0, 9) +
-    '<div id="tip">Select a kit or book, then equipment.</div><div class="row"><select id="recipe" data-a="recipes">' +
+    '<div id="tip">Select an upgrade kit, then equipment.</div><div class="row"><select id="recipe" data-a="recipes">' +
     recipes
       .map(
         ([i, c], j) =>
@@ -753,7 +749,7 @@ ui.onmouseover = ui.onfocusin = (e) => {
       : armor.includes(b)
         ? " · Equipped " + (label(inv[36 + armor.indexOf(b)]) || "none")
         : "") +
-    Object.entries(i.book ? { [i.book]: i.l } : i.e || {})
+    Object.entries(i.e || {})
       .map(
         ([k, v]) =>
           " · " + k + " " + ["", "I", "II", "III"][v] + " " + ench[k][1],
@@ -763,6 +759,7 @@ ui.onmouseover = ui.onfocusin = (e) => {
 function details(i) {
   const b = base(i),
     effect = {
+      Stick: "Crafting material",
       "Sand Bomb": "Obscures vision",
       "Golden Apple": "Temporary bonus hearts",
       "Desert Blade": "Faster strikes",

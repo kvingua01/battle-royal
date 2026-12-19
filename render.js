@@ -455,7 +455,7 @@ function lootSprite({ i, rarity }) {
   const g = canvas.getContext("2d"),
     b = base(i);
   const { path, tint } = iconData(b, foods[b], colors[i.t]);
-  const enchanted = i.book || Object.keys(i.e || {}).length;
+  const enchanted = Object.keys(i.e || {}).length;
   const light = enchanted
     ? "#ce67ff"
     : colors[i.t] || (rarity >= 0 ? "#" + palette[20 + rarity] : tint);

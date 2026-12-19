@@ -320,7 +320,7 @@ export class Match {
     if (!index(k, 40) || k === j) return;
     let y = a[k];
     if (m.target != null && JSON.stringify(y ?? null) !== m.target) return;
-    if (j < 36 && (i.kit || i.book) && y?.t != null) return apply(a, j, k);
+    if (j < 36 && i.kit && y?.t != null) return apply(a, j, k);
     if (!fits(i, k) || !fits(y, j)) return;
     let n = m.amount ?? (m.split ? Math.ceil(i.n / 2) : i.n);
     if (!Number.isInteger(n) || n < 1 || n > i.n) return;
