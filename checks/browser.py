@@ -116,6 +116,16 @@ with sync_playwright() as playwright:
             page.keyboard.press(shortcut)
         page.wait_for_function("!bag.chest && !document.querySelector('#ui section')")
         page.wait_for_selector("#cross")
+        if shortcut == "Escape":
+            # A delayed browser unlock must not turn the same Esc into Pause.
+            page.evaluate("document.exitPointerLock()")
+            page.wait_for_function("!document.pointerLockElement")
+            page.evaluate("document.dispatchEvent(new Event('pointerlockchange'))")
+            assert page.locator("#ui section").count() == 0
+            page.wait_for_selector("#cross")
+            page.keyboard.press("Escape")
+            page.wait_for_selector('[data-a="defaults"]')
+            page.click('[data-a="back"]')
         if shortcut != "release-only":
             page.keyboard.press("f")
             page.wait_for_selector(".storage")

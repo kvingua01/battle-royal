@@ -1094,9 +1094,13 @@ window.onblur = () => {
   keys = {};
   if (w) send("close");
 };
+// Esc can release pointer lock after the chest has already closed.
+// Only an explicit pause input should open Settings.
 document.onpointerlockchange = () => {
-  if (!document.pointerLockElement && screen === "game" && !padMode)
-    show("settings");
+  if (!document.pointerLockElement && screen === "game" && !padMode) {
+    keys = {};
+    send("release");
+  }
 };
 function look(x, y) {
   if (!me || !me.hp) return;
