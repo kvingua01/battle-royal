@@ -3,6 +3,9 @@ import "@fontsource/press-start-2p/latin-400.css";
 import "@fontsource/rajdhani/latin-700.css";
 import "./style.css";
 import {
+  cfg,
+  max,
+  blocks,
   armor,
   base,
   blockCount,
@@ -46,7 +49,12 @@ let ws,
   screen = "home",
   result,
   selected = -1,
-  split = false,
+  carried = 0,
+  chestId = null,
+  rarity = null,
+  closing = false,
+  pointerX = 0,
+  pointerY = 0,
   watch = 0,
   toastTimer,
   recipe = 0,
@@ -178,6 +186,9 @@ function connect() {
         show("lobby");
     }
     if (m.start) {
+      chest = null;
+      chestId = null;
+      closing = false;
       $("#toast").textContent = "";
       result = null;
       w = world(m.start.n, m.start.seed);
@@ -187,9 +198,16 @@ function connect() {
       show("game");
     }
     if (m.inv) {
+      const previous = chest,
+        source = JSON.stringify(at(selected));
       inv = m.inv;
-      chest = m.chest;
+      if (!m.chest) closing = false;
+      chest = closing ? null : m.chest;
+      chestId = chest ? m.chestId : null;
+      rarity = m.rarity;
+      if (source !== JSON.stringify(at(selected))) selected = -1;
       if (chest && screen === "game") show("bag");
+      else if (previous && !chest && screen === "bag") show("game");
       else if (screen === "bag") menu();
     }
     if (m.state) {
@@ -242,14 +260,19 @@ const btn = (a, t, c = "") =>
   back = () => btn("back", "Back"),
   panel = (t, body) => "<section><h2>" + t + "</h2>" + body + "</section>";
 function show(s) {
-  if (screen === "bag" && s !== "bag") send("close");
+  if (screen === "bag" && s !== "bag" && chest) {
+    closing = true;
+    chest = null;
+    chestId = null;
+    send("close");
+  }
   screen = s;
   remap = null;
   selected = hover = -1;
   keys = {};
   if (s !== "game") {
     document.exitPointerLock?.();
-    if (w) send("close");
+    if (w && !(s === "bag" && chest)) send("close");
   }
   menu();
   if (s === "game" && !padMode) lock();
@@ -367,7 +390,7 @@ function menu() {
     case "help":
       html = panel(
         "How to Play",
-        "<p>Play joins an open lobby or creates one. Gather 2–10 players. The host starts the ten-second countdown.</p><p>Rush the three central chests or search the six biomes. Stay inside the shrinking ring and be the last survivor.</p><p><b>WASD</b> move · <b>Ctrl</b> sprint · <b>Shift</b> sneak · <b>Space</b> jump, swim or climb · <b>M</b> map</p><p><b>Left click</b> strike or hold to mine. Wait for the charge bar. <b>Right click</b> use, equip or build. Hold and release to shoot or throw a trident.</p><p><b>F</b> chest · <b>E</b> inventory and crafting · <b>Q</b> drop · <b>1–9</b> or wheel to select · <b>T</b> chat · <b>Esc</b> settings</p><p>Shift-click to transfer. Select a book or kit and then its target. Right-click a stack to split. Carry up to five building blocks.</p><p>Controller uses both sticks, D-pad to navigate, A to confirm, B to return, X to transfer. See Settings to remap.</p>" +
+        "<p>Play joins an open lobby or creates one. Gather 2–10 players. The host starts the ten-second countdown.</p><p>Rush the three central chests or search the six biomes. Stay inside the shrinking ring and be the last survivor.</p><p><b>WASD</b> move · <b>Ctrl</b> sprint · <b>Shift</b> sneak · <b>Space</b> jump, swim or climb · <b>M</b> map</p><p><b>Left click</b> strike or hold to mine. Wait for the charge bar. <b>Right click</b> use, equip or build. Hold and release to shoot or throw a trident.</p><p><b>F</b> chest · <b>E</b> inventory and crafting · <b>Q</b> drop · <b>1–9</b> or wheel to select · <b>T</b> chat · <b>Esc</b> settings</p><p>Shift-click to transfer. Select a book or kit and then its target. Right-click a stack to split. Carry up to five building blocks.</p><p>Controller uses both sticks, D-pad to navigate, A to confirm, B to return, LB to transfer. See Settings to remap.</p>" +
           back(),
       );
       break;
@@ -440,6 +463,13 @@ function menu() {
   if ($("#name")) $("#name").value = name;
   if ($("#msg")) $("#msg").focus();
   if ($("section")) $("section").scrollTop = scroll;
+  if (screen === "bag" && chest && padMode && !old)
+    $('[data-a="slot40"]')?.focus();
+  if (screen === "bag" && selected >= 0 && !padMode) positionCursor();
+  if (screen === "bag" && !padMode) {
+    const target = document.elementFromPoint(pointerX, pointerY);
+    if (target?.closest(".slot")) ui.onmouseover({ target });
+  }
   if (old && padMode) document.querySelector('[data-a="' + old + '"]')?.focus();
   if (screen === "map" && me) paintMap();
 }
@@ -499,7 +529,7 @@ function action(a) {
       send("craft", { j: recipe });
       break;
     case "quick":
-      if (selected >= 0) send("quick", { j: selected });
+      if (selected >= 0) quick(selected);
       selected = -1;
       break;
     default:
@@ -530,7 +560,7 @@ ui.oninput = (e) => {
 ui.onclick = (e) => {
   let a = e.target.closest("button")?.dataset.a;
   if (a) {
-    if (e.shiftKey && a.startsWith("slot")) send("quick", { j: +a.slice(4) });
+    if (e.shiftKey && a.startsWith("slot")) quick(+a.slice(4));
     else action(a);
   }
 };
@@ -545,8 +575,10 @@ const label = (i) =>
     : "";
 const at = (j) => (j < 40 ? inv[j] : chest?.[j - 40]);
 function slot(j, hot = false) {
-  let i = at(j),
-    b = base(i),
+  let i = at(j);
+  if (!hot && j === selected && i)
+    i = i.n > carried ? { ...i, n: i.n - carried } : null;
+  let b = base(i),
     sym = i ? glyph(i, b, foods[b], colors[i.t]) : "";
   return (
     '<button draggable="' +
@@ -555,7 +587,7 @@ function slot(j, hot = false) {
     j +
     '" class="slot ' +
     ((hot ? me.slot : selected) === j ? "selected " : "") +
-    (i?.e ? "glow" : "") +
+    (i?.e || i?.book ? "glow" : "") +
     '">' +
     (i
       ? "<em>" +
@@ -563,7 +595,7 @@ function slot(j, hot = false) {
         "</em>" +
         i.name +
         "<span>" +
-        (i.n > 1 ? i.n : "") +
+        (i.n > 1 || (!hot && max(i) > 1) ? i.n : "") +
         "</span>"
       : j < 9
         ? j + 1
@@ -576,9 +608,47 @@ const grid = (start, n) =>
   Array.from({ length: n }, (_, j) => slot(j + start)).join("") +
   "</div>";
 function bag() {
+  const held = at(selected);
+  const cursor = held
+    ? '<div id="carried" class="' +
+      (padMode ? "controller" : "") +
+      '">' +
+      glyph(held, base(held), foods[held.name], colors[held.t]) +
+      " " +
+      label(held) +
+      " ×" +
+      carried +
+      "</div>"
+    : "";
+  if (chest)
+    return (
+      '<section class="bag storage"><div class="storageTitle"><strong class="rarity r' +
+      rarity +
+      '">' +
+      ["Common", "Uncommon", "Rare", "Legendary"][rarity] +
+      " Chest</strong><small>" +
+      chest.filter(Boolean).length +
+      " / 6 slots</small></div>" +
+      grid(40, 6) +
+      '<div class="storageTitle">Inventory <small>' +
+      blockCount(inv) +
+      " / 5 building blocks</small></div>" +
+      grid(9, 27) +
+      "Hotbar" +
+      grid(0, 9) +
+      '<div id="tip">Hover or focus an item to inspect it.</div><div class="storageTitle"><small>' +
+      (padMode
+        ? "A · Pick / place &nbsp; RT · Split / place one &nbsp; LB · Transfer"
+        : "Click · Pick / place &nbsp; Right click · Half / one &nbsp; Shift · Transfer") +
+      "</small>" +
+      btn("back", "Close") +
+      "</div>" +
+      cursor +
+      "</section>"
+    );
   return (
+    cursor +
     '<section class="bag">' +
-    (chest ? "Chest" + grid(40, 6) : "") +
     "Armor · " +
     blockCount(inv) +
     "/5 blocks" +
@@ -611,13 +681,61 @@ function bag() {
     "</div></section>"
   );
 }
-function choose(j) {
-  if (selected < 0 || selected === j) {
-    selected = at(j) && selected !== j ? j : -1;
-    split = false;
+// The cursor previews the selected quantity. The server commits source and
+// destination together on placement, so cancellation cannot lose or duplicate loot.
+function positionCursor() {
+  const el = $("#carried");
+  if (el && !padMode) {
+    el.style.left =
+      Math.max(0, Math.min(pointerX + 14, innerWidth - el.offsetWidth)) + "px";
+    el.style.top =
+      Math.max(0, Math.min(pointerY + 14, innerHeight - el.offsetHeight)) +
+      "px";
+  }
+}
+function quick(j) {
+  if (!at(j)) return;
+  send("quick", { j, chestId, expected: JSON.stringify(at(j)) });
+  selected = -1;
+  menu();
+}
+function choose(j, right = false) {
+  const i = at(selected),
+    y = at(j);
+  if (!i) {
+    if (!y) return;
+    selected = j;
+    carried = right ? Math.ceil(y.n / 2) : y.n;
+  } else if (selected === j) {
+    if (!right || --carried <= 0) selected = -1;
   } else {
-    send("move", { j: selected, k: j, split });
-    selected = -1;
+    let amount = right ? 1 : carried;
+    if (y && y.name === i.name && max(i) > 1)
+      amount = Math.min(amount, max(i) - y.n);
+    else if (y && (right || amount < i.n)) return;
+    if (selected >= 40 && j < 40 && blocks.includes(i.name))
+      amount = Math.min(
+        amount,
+        cfg.cap -
+          blockCount(inv) +
+          (blocks.includes(y?.name) && i.name !== y.name ? y.n : 0),
+      );
+    if (amount <= 0) {
+      say("No space for this stack");
+      return;
+    }
+    send("move", {
+      j: selected,
+      k: j,
+      amount,
+      single: right,
+      target: JSON.stringify(y ?? null),
+      chestId,
+      expected: JSON.stringify(i),
+    });
+    carried -= amount;
+    if (carried <= 0) selected = -1;
+    else i.n -= amount;
   }
   menu();
 }
@@ -628,12 +746,19 @@ const slotId = (e) => {
 ui.onmouseover = ui.onfocusin = (e) => {
   hover = slotId(e);
   let i = at(hover);
-  if (!i || !$("#tip")) return;
+  if (!$("#tip")) return;
+  if (!i) {
+    $("#tip").textContent = "";
+    return;
+  }
   let s = stats(i),
     ref = inv[me.slot],
     b = base(i);
   $("#tip").textContent =
     label(i) +
+    " ×" +
+    i.n +
+    details(i) +
     (weapons[b]
       ? " · " +
         s.d.toFixed(1) +
@@ -653,9 +778,59 @@ ui.onmouseover = ui.onfocusin = (e) => {
       )
       .join("");
 };
+function details(i) {
+  const b = base(i),
+    effect = {
+      "Sand Bomb": "Obscures vision",
+      "Golden Apple": "Temporary bonus hearts",
+      "Desert Blade": "Faster strikes",
+      "Poison Dart": "Poisons on impact",
+      "Healing Fruit": "Rapid healing",
+      "Vine Whip": "Extended melee reach",
+      "Water Boots": "Faster swimming",
+      "Ocean Pearl": "Short teleport",
+      "Tidal Trident": "Bonus damage in water",
+      "Wind Feather": "Speed boost",
+      "Hearty Bread": "Fills hunger",
+      "Hunter's Bow": "Charges faster",
+      "Frost Bomb": "Slows enemies nearby",
+      "Ice Boots": "Freezes water underfoot",
+      "Frost Axe": "Slows on hit",
+      "Grappling Hook": "Pull toward a block",
+      "Stone Skin Potion": "Reduces incoming damage",
+      "Mountain Hammer": "Increased knockback",
+      "Regeneration Potion": "Restores 8 HP over 10s",
+    }[i.name];
+  let extra = effect ? " · " + effect : "";
+  if (foods[b]) {
+    const [time, food, hp, fx, duration] = foods[b];
+    extra +=
+      " · " +
+      time +
+      "s use" +
+      (food ? " · +" + food + " hunger" : "") +
+      (hp ? " · +" + hp + " HP" : "") +
+      (fx ? " · " + duration + "s effect" : "");
+  }
+  if (armor.includes(b))
+    extra +=
+      " · " +
+      (
+        (1 + i.t) *
+        [0.8, 1.4, 1.1, 0.7][armor.indexOf(b)] *
+        cfg.armor *
+        100
+      ).toFixed(1) +
+      "% armor";
+  if (["Shovel", "Pickaxe", "Shears", "Axe"].includes(b))
+    extra += " · " + (0.85 / (1 + 0.38 * i.t)).toFixed(2) + "s mining";
+  if (i.kit) extra += " · Upgrades " + tiers[i.kit - 1] + " equipment";
+  if (blocks.includes(i.name)) extra += " · Placeable";
+  return extra;
+}
 ui.ondragstart = (e) => {
   selected = slotId(e);
-  split = false;
+  carried = at(selected)?.n || 0;
   e.dataTransfer.setData("text/plain", selected);
 };
 ui.ondragover = (e) => e.preventDefault();
@@ -667,11 +842,7 @@ ui.ondrop = (e) => {
 window.oncontextmenu = (e) => {
   e.preventDefault();
   let j = slotId(e);
-  if (screen === "bag" && j >= 0 && at(j)) {
-    selected = j;
-    split = true;
-    menu();
-  }
+  if (screen === "bag" && j >= 0) choose(j, true);
 };
 function paintMap() {
   let g = $("#map").getContext("2d"),
@@ -797,7 +968,13 @@ function control(k, on) {
     return;
   }
   if (screen === "bag" && hover >= 0 && k.startsWith("slot")) {
-    send("move", { j: hover, k: +k.slice(4) - 1 });
+    send("move", {
+      j: hover,
+      k: +k.slice(4) - 1,
+      chestId,
+      expected: JSON.stringify(at(hover)),
+    });
+    selected = -1;
     return;
   }
   if (screen === "bag" && k === "drop" && hover >= 0) {
@@ -805,7 +982,8 @@ function control(k, on) {
     return;
   }
   if (screen !== "game") {
-    if (k === "pause" || (k === screen && w)) show(backTo());
+    if (k === "pause" || (k === "open" && chest) || (k === screen && w))
+      show(backTo());
     else if (k === "chat" && screen === "lobby") show("chat");
     return;
   }
@@ -842,7 +1020,12 @@ function key(code, on) {
   control(k, on);
 }
 window.onkeydown = (e) => {
+  padMode = false;
   if (e.repeat) return;
+  if (chest && e.code === "Escape") {
+    show("game");
+    return;
+  }
   if (remap) {
     e.preventDefault();
     key(e.code, true);
@@ -876,6 +1059,10 @@ window.onmousedown = (e) => {
     return;
   }
   if (screen !== "game") {
+    if (chest && prefs.key.open === "Mouse" + e.button) {
+      show("game");
+      return;
+    }
     sound("click");
     return;
   }
@@ -912,6 +1099,9 @@ function look(x, y) {
   );
 }
 window.onmousemove = (e) => {
+  pointerX = e.clientX;
+  pointerY = e.clientY;
+  if (selected >= 0) positionCursor();
   if (screen === "game" && document.pointerLockElement)
     look(e.movementX * 0.002 * prefs.mouse, e.movementY * 0.002 * prefs.mouse);
 };
@@ -928,8 +1118,13 @@ function navigate(j) {
     show(backTo());
     return;
   }
-  if (j === 2 && hover >= 0) {
-    send("quick", { j: hover });
+  const focused = slotId({ target: t });
+  if (screen === "bag" && j === 7 && focused >= 0) {
+    choose(focused, true);
+    return;
+  }
+  if ((j === 4 || (!chest && j === 2)) && focused >= 0) {
+    quick(focused);
     return;
   }
   if (j < 12 || j > 15) return;
@@ -946,6 +1141,17 @@ function navigate(j) {
     t.value = +t.value + dir * 0.05;
     t.dispatchEvent(new Event("input", { bubbles: true }));
     return;
+  }
+  // The chest row has six columns, while storage and hotbar have nine.
+  if (chest && i >= 0 && j < 14) {
+    if (j === 13 && i < 6) {
+      a[i + 6].focus();
+      return;
+    }
+    if (j === 12 && i >= 6 && i < 15) {
+      a[Math.min(5, i - 6)].focus();
+      return;
+    }
   }
   let step = j < 14 && t?.classList.contains("slot") ? 9 : 1;
   let next = i + dir * step;
@@ -979,7 +1185,8 @@ function gamepad(dt) {
     }
     let k = Object.keys(prefs.buttons).find((k) => prefs.buttons[k] === j);
     if (screen === "game" || !pressed) control(k, pressed);
-    else if (k === "pause" || k === screen) show(backTo());
+    else if (k === "pause" || (chest && k === "open") || k === screen)
+      show(backTo());
     else navigate(j);
   });
 }

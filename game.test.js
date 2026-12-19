@@ -279,3 +279,96 @@ test("projectile, trident recovery, elimination, drops and winner", () => {
   g.tick();
   assert.equal(g.result.winner, p.name);
 });
+
+function openCenter() {
+  const g = match(3),
+    p = g.ps[0];
+  Object.assign(p, { yaw: 0, x: 0.5, z: 3, pitch: -0.45 });
+  const c = g.chests.get(key(0, 14, 0)),
+    initial = structuredClone(c);
+  g.act(p, { op: "open" });
+  assert.equal(g.chest(p), c);
+  assert.deepEqual(c, initial);
+  assert.equal(c.length, 6);
+  assert(p.inv.every((x) => !x));
+  return { g, p, c };
+}
+test("opening and closing are read-only, block combat, and leave match time running", () => {
+  let { g, p, c } = openCenter(),
+    initial = structuredClone(c);
+  g.act(p, { op: "input", x: 1, z: 1, pitch: 0, yaw: 2 });
+  g.act(p, { op: "attack" });
+  ticks(g, 5);
+  assert.equal(g.time, 0.25);
+  assert.equal(p.x, 0.5);
+  assert.equal(p.cool, 0);
+  assert.equal(p.yaw, 0);
+  assert.equal(g.chest(p), c);
+  g.act(p, { op: "open" });
+  assert(!g.chest(p));
+  g.act(p, { op: "quick", j: 40 });
+  g.act(p, { op: "open" });
+  assert.deepEqual(g.chest(p), initial);
+  assert(p.inv.every((x) => !x));
+  p.z = 12;
+  g.tick();
+  assert.equal(p.chest, null);
+  p.z = 3;
+  g.act(p, { op: "open" });
+  assert.equal(g.chest(p), c);
+  p.hp = 0;
+  g.tick();
+  assert.equal(p.chest, null);
+  assert.deepEqual(c, initial);
+});
+test("explicit split, single placement, deposit and empty chest persist", () => {
+  let { g, p, c } = openCenter();
+  c.fill(null);
+  c[0] = item("Timber", 9);
+  let move = (j, k, extra = {}) => g.act(p, { op: "move", j, k, ...extra });
+  for (let amount of [0, -1, 0.5, 10, "3"]) move(40, 0, { amount });
+  assert.equal(c[0].n, 9);
+  move(40, 0, { split: true });
+  assert.equal(c[0].n, 4);
+  assert.equal(p.inv[0].n, 5);
+  move(0, 41, { single: true, amount: 1 });
+  assert.equal(c[1].n, 1);
+  assert.equal(p.inv[0].n, 4);
+  move(0, 40);
+  assert.equal(c[0].n, 8);
+  g.act(p, { op: "close" });
+  g.act(p, { op: "open" });
+  assert.equal(g.chest(p)[0].n, 8);
+  g.act(p, { op: "quick", j: 40 });
+  g.act(p, { op: "quick", j: 41 });
+  assert.equal(p.inv[0].n, 9);
+  g.act(p, { op: "close" });
+  g.act(p, { op: "open" });
+  assert(g.chest(p).every((x) => !x));
+});
+test("quick transfer respects full containers, partial capacity and shared block cap", () => {
+  let { g, p, c } = openCenter();
+  p.inv.fill(item("Sword", 1, 0), 0, 36);
+  c.fill(item("Hammer", 1, 1));
+  c[0] = item("Timber", 10);
+  let quick = (j) => g.act(p, { op: "quick", j });
+  quick(40);
+  assert.equal(c[0].n, 10);
+  p.inv[2] = item("Timber", 62);
+  quick(40);
+  assert.equal(c[0].n, 8);
+  assert.equal(p.inv[2].n, 64);
+  quick(0);
+  assert.equal(p.inv[0].name, "Sword");
+  c[0] = item(blocks[0], 4);
+  p.inv[1] = item(blocks[1], 3);
+  p.inv[4] = null;
+  quick(40);
+  assert.equal(blockCount(p.inv), 5);
+  assert.equal(c[0].n, 2);
+  quick(40);
+  assert.equal(c[0].n, 2);
+  quick(4);
+  assert.equal(c[0].n, 4);
+  assert.equal(blockCount(p.inv), 3);
+});

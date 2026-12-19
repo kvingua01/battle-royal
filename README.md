@@ -35,11 +35,11 @@ After ten seconds, compete for the three central chests or explore the six secto
 | Chat                        | T                     | D-pad up, keyboard to type |
 | Settings                    | Esc                   | Menu / Options             |
 
-Settings persist in this browser. Rebinding to an occupied input swaps the two bindings. In menus use the D-pad, A to confirm and B to go back. In the crafting selector use left and right to change recipes. Use X to quick-transfer from a focused inventory slot.
+Settings persist in this browser. Rebinding to an occupied input swaps the two bindings. In menus use the D-pad, A to confirm and B to go back. In the crafting selector use left and right to change recipes. Use LB / L1 to quick-transfer from a focused slot and RT / R2 to split or place one. X / Square closes an open chest.
 
 Wait for the attack meter to fill. Hold and release use for bows, crossbows and tridents. Crossbows require a full charge. Recover thrown tridents by walking over them. Use a pickaxe on rock, shears on foliage, a shovel on soft ground and an axe on wood. Only some blocks drop items. The five-block carry limit is separate from crafting materials. The center is protected.
 
-Click two slots or drag between them. Right-click the source to split a stack. Shift-click for quick transfer. Hover and press a number to exchange with a hotbar slot. Select a kit or book and then a compatible item to apply it. Matching book levels combine up to III. Choose a recipe in the inventory and click Craft when you have the listed materials. Timber and cobblestone are crafting ingredients. Wood blocks and cobble blocks are for placement.
+Aim at a chest within five blocks and press F to view its six slots. F or Escape closes it. Click a stack and then a destination or drag between slots. Right-click the source to take half and right-click a destination to place one. Items stay at the source until placement, so closing cancels any unplaced selection. The match continues while you browse. Shift-click for quick transfer. Hover and press a number to exchange with a hotbar slot. Select a kit or book and then a compatible item to apply it. Matching book levels combine up to III. Choose a recipe in the inventory and click Craft when you have the listed materials. Timber and cobblestone are crafting ingredients. Wood blocks and cobble blocks are for placement.
 
 ## Deploy on Railway
 

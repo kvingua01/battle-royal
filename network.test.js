@@ -92,14 +92,32 @@ test(
     }
     await Promise.all([approach(a, 1), approach(b, -1)]);
     assert.deepEqual(a.chest, b.chest);
-    let first = a.chest[0],
-      dest = a.inv.indexOf(null);
-    a.send("quick", { j: 40 });
-    await until(() => a.inv[dest] && !b.chest[0]);
-    assert.deepEqual(a.inv[dest], first);
-    b.send("quick", { j: 40 });
-    await sleep(150);
-    assert(!b.inv[0]);
+    assert.equal(a.rarity, 3);
+    assert.equal(a.chest.length, 6);
+    let initial = a.chest,
+      first = initial[0];
+    const before = [a.inv, b.inv];
+    a.send("close");
+    await until(() => !a.chest);
+    a.send("open");
+    await until(() => a.chest);
+    assert.deepEqual(a.chest, initial);
+    assert.deepEqual([a.inv, b.inv], before);
+    // Both sockets request the same stack without waiting for a broadcast.
+    for (const c of [a, b]) c.send("quick", { j: 40, chestId: c.chestId });
+    await until(() => !a.chest[0] && !b.chest[0]);
+    let winners = [a, b].filter(
+      (c, j) => JSON.stringify(c.inv) !== JSON.stringify(before[j]),
+    );
+    assert.equal(winners.length, 1);
+    const winner = winners[0],
+      j = winner.inv.findIndex((i) => i?.name === first.name);
+    assert.deepEqual(winner.inv[j], first);
+    winner.send("move", { j, k: 40, chestId: winner.chestId });
+    await until(() => a.chest[0] && b.chest[0]);
+    assert.deepEqual(a.chest, initial);
+    assert.deepEqual(b.chest, initial);
+    assert.deepEqual([a.inv, b.inv], before);
     assert(others.every((c) => c.frames >= 90));
     b.ws.close();
     await until(() => a.result);

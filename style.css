@@ -395,3 +395,71 @@ progress {
   line-height: 0;
   margin-bottom: 3px;
 }
+.storage {
+  padding: 18px 22px;
+  max-height: 96vh;
+}
+.storageTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.storage .grid:first-of-type {
+  margin-top: 6px;
+}
+.storage .grid:nth-child(2) {
+  grid-template-columns: repeat(6, 1fr);
+  margin-bottom: 16px;
+}
+.storage .slot {
+  height: clamp(46px, 8vh, 65px);
+  width: clamp(44px, 7vw, 72px);
+}
+.storage .slot.selected {
+  background: #423b57;
+}
+.storage #tip {
+  padding: 9px 12px;
+  background: #151227;
+  max-width: 100%;
+  width: 0;
+  min-width: 100%;
+  min-height: 60px;
+  border-left: 3px solid #e2b766;
+  margin: 12px 0;
+}
+.storageTitle button {
+  padding: 5px 15px 9px;
+}
+.rarity {
+  font-size: 23px;
+}
+.r0 {
+  color: #cdd0db;
+}
+.r1 {
+  color: #65df9a;
+}
+.r2 {
+  color: #68baff;
+}
+.r3 {
+  color: #da94ff;
+}
+#carried {
+  position: fixed;
+  z-index: 3;
+  pointer-events: none;
+  background: #19142cf5;
+  border: 2px solid #ffc768;
+  padding: 6px 9px;
+  font-size: 16px;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+#carried.controller {
+  top: 1vh;
+  right: 2vw;
+}

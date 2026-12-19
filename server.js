@@ -104,7 +104,16 @@ function handle(c, m) {
     all(r, { chat: c.name + " · " + clean(m.text, 100) });
     return;
   }
-  if (r.game) return r.game.act(c.p, m);
+  if (r.game) {
+    r.game.act(c.p, m);
+    // A close followed by an immediate reopen must still deliver both states.
+    if (m.op === "open" || m.op === "close") syncInventory(c, r.game);
+    if (m.op === "move" || m.op === "quick") {
+      c.sig = null;
+      syncInventory(c, r.game);
+    }
+    return;
+  }
   if (m.op === "ready") {
     c.ready = !c.ready;
     update(r);
@@ -145,6 +154,18 @@ ws.on("connection", (c) => {
     if (typeof m?.op === "string") handle(c, m);
   });
 });
+function syncInventory(c, g) {
+  if (!c.p) return;
+  let inv = c.p.inv,
+    chest = g.chest(c.p) || null,
+    chestId = c.p.chest ?? null,
+    rarity = chest ? g.w.chests.find((x) => x.id === chestId).r : null,
+    sig = JSON.stringify([inv, chestId, chest]);
+  if (c.sig !== sig) {
+    c.sig = sig;
+    send(c, { inv, chest, chestId, rarity });
+  }
+}
 let ticks = 0;
 setInterval(() => {
   ticks++;
@@ -173,13 +194,7 @@ setInterval(() => {
     let state = g.state();
     for (let c of r.users)
       if (c.p) {
-        let inv = c.p.inv,
-          chest = g.chest(c.p) || null,
-          sig = JSON.stringify([inv, chest]);
-        if (c.sig !== sig) {
-          c.sig = sig;
-          send(c, { inv, chest });
-        }
+        syncInventory(c, g);
         send(c, { state });
       }
   }

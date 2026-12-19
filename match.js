@@ -38,7 +38,7 @@ export const defense = (p) =>
       gear(p, "Protection") * cfg.protection,
   );
 const index = (j, n) => Number.isInteger(j) && j >= 0 && j < n;
-const fits = (i, j) => !i || j < 36 || armor[j - 36] === base(i);
+const fits = (i, j) => !i || j < 36 || j >= 40 || armor[j - 36] === base(i);
 function hurt(p, d, a, bypass = false) {
   if (!live(p) || !(d > 0)) return 0;
   if (!bypass && p.fx.Stone) d *= 0.68;
@@ -67,7 +67,13 @@ export class Match {
     this.emit = emit;
     this.time = -10;
     this.w = world(users.length, seed);
-    this.chests = new Map(this.w.chests.map((c) => [c.id, loot(c.r, c.b)]));
+    this.chests = new Map(
+      this.w.chests.map((c) => {
+        const slots = loot(c.r, c.b);
+        while (slots.length < 6) slots.push(null);
+        return [c.id, slots];
+      }),
+    );
     this.ps = users.map(({ id, name }, i) => {
       let a = (i * 2 * Math.PI) / users.length;
       return {
@@ -125,7 +131,7 @@ export class Match {
   chest(p) {
     if (p.chest == null) return;
     let h = this.look(p);
-    if (h.id >= 20 && key(h.x, h.y, h.z) === p.chest)
+    if (live(p) && h.id >= 20 && key(h.x, h.y, h.z) === p.chest)
       return this.chests.get(p.chest);
     p.chest = null;
   }
@@ -195,18 +201,30 @@ export class Match {
       }
       return;
     }
+    if (m.expected != null && m.expected !== JSON.stringify(i)) return;
     if (m.op === "quick") {
-      if (j >= 40) {
-        if (add(a, i)) src[s] = null;
+      if (c) {
+        // Fill partial stacks before empty slots. Leave any overflow at source.
+        const dst = j >= 40 ? a : c,
+          end = j >= 40 ? 36 : 6;
+        let remaining = i.n;
+        if (dst === a && blocks.includes(i.name))
+          remaining = Math.min(remaining, cfg.cap - blockCount(a));
+        for (const merge of [true, false]) {
+          for (let slot = 0; slot < end && remaining > 0; slot++) {
+            const y = dst[slot];
+            if (merge ? y?.name !== i.name : !!y) continue;
+            const n = Math.min(remaining, max(i) - (y?.n || 0));
+            if (n <= 0) continue;
+            if (y) y.n += n;
+            else dst[slot] = { ...i, n };
+            remaining -= n;
+            take(src, s, n);
+          }
+        }
         return;
       }
       let t = armor.indexOf(base(i));
-      if (c && c.filter(Boolean).length < 6) {
-        let open = Array.from({ length: 6 }, (_, n) => n).find((n) => !c[n]);
-        c[open] = i;
-        a[j] = null;
-        return;
-      }
       if (t >= 0 && j < 36 && !a[36 + t]) k = 36 + t;
       else {
         if (add(a, i, j < 9 ? 9 : 0, j < 9 ? 36 : j < 36 ? 9 : 36)) a[j] = null;
@@ -218,10 +236,13 @@ export class Match {
       d = k < 40 ? k : k - 40;
     if (!dst) return;
     let y = dst[d];
+    if (m.target != null && JSON.stringify(y ?? null) !== m.target) return;
     if (j < 36 && k < 40 && (i.kit || i.book) && y?.t != null)
       return apply(a, j, k);
     if (!fits(i, k) || !fits(y, j)) return;
-    let n = m.split ? Math.ceil(i.n / 2) : i.n;
+    let n = m.amount ?? (m.split ? Math.ceil(i.n / 2) : i.n);
+    if (!Number.isInteger(n) || n < 1 || n > i.n) return;
+    if (m.single && y && (y.name !== i.name || max(i) === 1)) return;
     if (y?.name === i.name && max(i) > 1) {
       n = Math.min(n, max(i) - y.n);
       if (!n) return;
@@ -246,6 +267,15 @@ export class Match {
   }
   act(p, m) {
     if (!p || !live(p) || this.result) return;
+    if (p.chest != null) {
+      if (m.op === "open" || m.op === "close") {
+        p.chest = null;
+        return;
+      }
+      if (!this.chest(p) || !["quick", "move", "drop", "craft"].includes(m.op))
+        return;
+    } else if (m.chestId != null) return;
+    if (m.chestId != null && m.chestId !== p.chest) return;
     if (m.op === "input") {
       let { x, z, yaw, pitch, jump, sprint, sneak } = m;
       if (
@@ -286,6 +316,8 @@ export class Match {
       return this.inventory(p, m);
     }
     if (m.op === "open" && h.id >= 20) {
+      p.mine = p.charge = null;
+      p.input = { sneak: p.sneak };
       p.chest = key(h.x, h.y, h.z);
       this.emit({ sound: "open", at: p.id });
       return;
@@ -566,7 +598,10 @@ export class Match {
         if (this.time < a.end) return true;
         if (this.w.get(a.x, a.y, a.z) === 10) this.change(a.x, a.y, a.z, 8);
       });
-      for (let p of this.ps) if (live(p)) this.step(p, dt);
+      for (let p of this.ps) {
+        if (live(p)) this.step(p, dt);
+        if (p.chest != null) this.chest(p);
+      }
       this.drops = this.drops.filter((a) => {
         a.delay -= dt;
         if (pass(this.w.get(a.x, a.y - 0.2, a.z)) && a.y > 0) a.y -= dt * 4;
@@ -578,6 +613,7 @@ export class Match {
     }
     for (let p of this.ps)
       if (!live(p) && !p.dead) {
+        p.chest = null;
         p.dead = true;
         this.feed.unshift((p.killer || "Arena") + " × " + p.name);
         this.feed.length = Math.min(this.feed.length, 5);
